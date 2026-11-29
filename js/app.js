@@ -186,7 +186,8 @@ async function commit(mutate, { day = S.day, week = null, feedback = null, activ
   const sum = E.weekSummary(S.data, monday);
   const w = (S.data.weeks[monday] = S.data.weeks[monday] || {});
   if (!w.mode) w.mode = sum.mode;
-  const c = E.celebrationFor(w.celebrated, sum.tier);
+  // routine en cours de saisie : le trophée sera fêté à la validation (« Valider ma routine »)
+  const c = activity === '__routine' ? { toCelebrate: null, celebrated: w.celebrated || [] } : E.celebrationFor(w.celebrated, sum.tier);
   w.celebrated = c.celebrated;
 
   try {
@@ -208,7 +209,10 @@ async function commit(mutate, { day = S.day, week = null, feedback = null, activ
     return;
   }
   const rank = { null: 0, silver: 1, gold: 2 };
-  if (rank[medalAfter] > rank[medalBefore]) {
+  if (activity === '__routine') {
+    // routine en cours de saisie : pas de tapir avant « Valider ma routine »
+    if (rank[medalAfter] > rank[medalBefore]) popMedal($('#day-medal'));
+  } else if (rank[medalAfter] > rank[medalBefore]) {
     popMedal($('#day-medal'));
     const kind = activity === '__routine' ? 'routine' : activity ? sceneKindFor(act(activity)) : 'medal';
     tapirScene({ kind: kind === 'generic' ? 'medal' : kind, extra: E.MEDAL_EMOJI[medalAfter], message: `${pick(medalAfter === 'gold' ? 'medailleOr' : 'medailleArgent')} 😉` });
@@ -319,14 +323,22 @@ function renderToday() {
       ${nothing ? emptyState('videAujourdhui') : ''}
     </section>
 
-    ${routineOn() ? `<section class="card">
+    ${!routineOn() ? '' : day.routine.validated && nb ? `<section class="card routine-done">
+      <button type="button" class="routine-summary" data-act="routine-reopen" aria-label="Rouvrir ${esc(routineName())} pour la modifier">
+        <span class="rs-check" aria-hidden="true">✓</span>
+        <span class="rs-info"><span class="rs-title">${esc(routineName())}</span>
+          <span class="rs-els">${[...done].map((id) => { const el = routineEl(id); return `<span class="rs-el">${pict(el.emoji)}</span>`; }).join('')}<span class="small muted">${esc(E.routineLabel(nb))}</span></span></span>
+        <span class="rs-right"><span class="pts-badge">${rp} pt${rp > 1 ? 's' : ''}</span><span class="rs-edit small">Modifier ›</span></span>
+      </button>
+    </section>` : `<section class="card">
       <div class="card-head"><h2>${esc(routineName())}</h2><span class="pts-badge ${rp ? '' : 'zero'}">${rp} pt${rp > 1 ? 's' : ''}</span></div>
       ${chips}
       <div class="routine-foot">
         <span class="small muted">${nb ? esc(E.routineLabel(nb)) : '≈ 10 min par élément · 1 pt chacun'}${day.routine.durationMin ? ` · ${E.formatDuration(day.routine.durationMin)}` : ''}${day.routine.note ? ` · « ${esc(day.routine.note)} »` : ''}</span>
         <button type="button" class="btn ghost small" data-act="routine-details">📝 Détails</button>
       </div>
-    </section>` : ''}
+      ${nb ? `<button type="button" class="btn primary block" data-act="routine-validate" style="margin-top:.7rem">✅ Valider ma routine</button>` : ''}
+    </section>`}
 
     <section class="card">
       <div class="card-head"><h2>Activités</h2>${sessions.length ? `<span class="pts-badge">${sessions.length} séance${sessions.length > 1 ? 's' : ''}</span>` : ''}</div>
@@ -1292,10 +1304,27 @@ const actions = {
       const set = new Set(day.routine.elements);
       if (set.has(id)) set.delete(id); else set.add(id);
       day.routine.elements = [...set];
+      if (!set.size) delete day.routine.validated;
     }, { activity: '__routine' });
     if (b.getAttribute('aria-pressed') === 'false') vibrate(20, vib());
   },
   'routine-details': () => routineDetailsSheet(),
+  'routine-validate': () => {
+    const key = S.day;
+    commit(() => { getDay(key, true).routine.validated = true; }, { day: key }).then(() => {
+      vibrate(VIBES.session, vib());
+      const medal = E.dayMedal(S.data, key);
+      tapirScene({
+        kind: 'routine',
+        extra: medal ? E.MEDAL_EMOJI[medal] : '',
+        message: medal ? `${pick(medal === 'gold' ? 'medailleOr' : 'medailleArgent')} 😉` : pick('routineCochee'),
+      });
+    });
+  },
+  'routine-reopen': () => {
+    const key = S.day;
+    commit(() => { const d = getDay(key); if (d) delete d.routine.validated; }, { day: key });
+  },
   'new-session': (b) => sessionSheet({ activity: b.dataset.activity }),
   'other-activity': () => otherActivitySheet(),
   'edit-session': (b) => {
