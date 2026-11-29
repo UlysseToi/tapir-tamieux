@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Tapir Tamieux</title>
+  <meta name="description" content="Suivi sportif avec points, médailles et trophées — par le tapir.">
+  <meta name="theme-color" content="#0B1F17">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="preload" href="fonts/LilitaOne-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="fonts/Anton-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="fonts/Bangers-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="splash" aria-hidden="true">
+    <img src="assets/logo-tapir-tamieux.png" alt="">
+  </div>
+
+  <header class="app-header">
+    <button type="button" id="home-btn" class="home-btn" aria-label="Revenir à l’écran principal">
+      <img class="header-tapir" src="assets/tapir/tapir-flex.png" alt="" width="44" height="41">
+      <h1 aria-label="Tapir Tamieux"><span class="t1">Tapir</span> <span class="t2">Tamieux</span></h1>
+    </button>
+    <button id="sync-pill" class="sync-pill" type="button" hidden></button>
+  </header>
+
+  <div id="banners"></div>
+
+  <main id="view" tabindex="-1"></main>
+
+  <nav class="tabbar" aria-label="Navigation">
+    <button type="button" data-view="today"><span aria-hidden="true">📅</span>Aujourd’hui</button>
+    <button type="button" data-view="history"><span aria-hidden="true">🏆</span>Historique</button>
+    <button type="button" data-view="stats"><span aria-hidden="true">📈</span>Stats</button>
+    <button type="button" data-view="settings"><span aria-hidden="true">⚙️</span>Réglages</button>
+  </nav>
+
+  <div id="sheet-root"></div>
+  <div id="celebration" aria-live="polite"></div>
+  <div id="wink" aria-live="polite"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/confetti.browser.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
