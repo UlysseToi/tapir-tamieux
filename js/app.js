@@ -283,7 +283,7 @@ function renderToday() {
     .map((a) => `<button type="button" class="btn primary" data-act="new-session" data-activity="${a.id}">
         <span class="emo" aria-hidden="true">${pict(a.emoji)}</span>${esc(a.label)}<span class="p">+${E.activityPoints(S.data.settings, a.id)} pts</span></button>`)
     .join('') +
-    `<button type="button" class="btn" data-act="other-activity"><span class="emo" aria-hidden="true">➕</span>Autre<span class="p">activité</span></button>`;
+    `<button type="button" class="btn quick-other" data-act="other-activity"><span><span class="qo-plus" aria-hidden="true">＋</span> Autre</span><span class="p">activité</span></button>`;
 
   const list = sessions.length
     ? `<ul class="sessions">${sessions
@@ -318,7 +318,7 @@ function renderToday() {
       <div class="day-medal-row">
         <span id="day-medal">${medalHtml(medal)}</span>
         <div><div class="title" style="font-size:1.3rem">${E.dayPoints(S.data, key)} pts</div>
-        <div class="small muted">${medal === 'gold' ? 'Médaille d’or du jour' : medal === 'silver' ? 'Médaille d’argent · encore une activité pour l’or' : 'Une activité = une médaille'}</div></div>
+        <div class="small muted">${medal === 'gold' ? 'Médaille d’or du jour' : medal === 'silver' ? 'Médaille d’argent · encore une activité pour la médaille d’or' : 'Une activité = une médaille'}</div></div>
       </div>
       ${nothing ? emptyState('videAujourdhui') : ''}
     </section>
@@ -1211,6 +1211,27 @@ function routineDetailsSheet() {
     </form>`);
 }
 
+/** Fiche « Autre » de la routine : cocher « Autre » ou ajouter un nouvel élément à la routine. */
+function routineOtherSheet() {
+  const hidden = S.data.settings.routineElements.filter((e) => e.hidden);
+  openSheet(`
+    <div class="sheet-title"><span class="emo" aria-hidden="true">✨</span><h2>Autre</h2><button type="button" class="icon-btn close" data-act="close-sheet" aria-label="Fermer">✕</button></div>
+    <p class="small muted" style="margin-top:0">Tu as fait autre chose ce matin ? Ajoute-le à ta routine pour le retrouver les prochaines fois.</p>
+    <form data-form="routine-other" autocomplete="off">
+      <div class="field-row">
+        <label class="field" style="flex:0 0 80px"><span>Emoji</span><input name="emoji" type="text" placeholder="🧱" style="text-align:center;font-size:1.4rem"></label>
+        <label class="field"><span>Nom</span><input name="label" type="text" placeholder="ex. Gainage" required autofocus></label>
+      </div>
+      <label class="field"><span>Groupe</span>
+        <select name="group">${E.ROUTINE_GROUPS.map((g) => `<option value="${g.id}" ${g.id === 'renfo' ? 'selected' : ''}>${g.label}</option>`).join('')}</select>
+      </label>
+      <button type="submit" class="btn primary block">➕ Ajouter à ma routine et cocher</button>
+    </form>
+    ${hidden.length ? `<p class="field-lbl" style="margin-top:1rem">Ou réafficher un élément masqué</p>
+      <div class="choice-chips">${hidden.map((e) => `<button type="button" class="btn ghost small" data-act="routine-unhide-check" data-id="${esc(e.id)}">${pict(e.emoji)} ${esc(e.label)}</button>`).join('')}</div>` : ''}
+    <button type="button" class="btn ghost block" data-act="routine-check-other" style="margin-top:1rem">✨ Juste cocher « Autre »</button>`);
+}
+
 async function snapshotsSheet() {
   const keys = await DB.listSnapshots();
   openSheet(`
@@ -1299,6 +1320,8 @@ function sessionPayload(v) {
 const actions = {
   'toggle-routine': (b) => {
     const id = b.dataset.id;
+    // « Autre » pas encore coché : on propose de préciser ou d'ajouter un élément à la routine
+    if (id === 'autre' && b.getAttribute('aria-pressed') !== 'true') { routineOtherSheet(); return; }
     commit((d) => {
       const day = getDay(S.day, true);
       const set = new Set(day.routine.elements);
@@ -1309,6 +1332,27 @@ const actions = {
     if (b.getAttribute('aria-pressed') === 'false') vibrate(20, vib());
   },
   'routine-details': () => routineDetailsSheet(),
+  'routine-check-other': () => {
+    closeSheet();
+    const key = S.day;
+    commit(() => {
+      const day = getDay(key, true);
+      if (!day.routine.elements.includes('autre')) day.routine.elements.push('autre');
+    }, { day: key, activity: '__routine' });
+    vibrate(20, vib());
+  },
+  'routine-unhide-check': (b) => {
+    const id = b.dataset.id;
+    closeSheet();
+    const key = S.day;
+    commit((d) => {
+      const el = d.settings.routineElements.find((e) => e.id === id);
+      if (el) el.hidden = false;
+      const day = getDay(key, true);
+      if (!day.routine.elements.includes(id)) day.routine.elements.push(id);
+    }, { day: key, activity: '__routine' });
+    vibrate(20, vib());
+  },
   'routine-validate': () => {
     const key = S.day;
     commit(() => { getDay(key, true).routine.validated = true; }, { day: key }).then(() => {
@@ -1598,6 +1642,26 @@ const forms = {
       day.routine.durationMin = E.parseDuration(fd.get('duration'));
       day.routine.note = String(fd.get('note') || '').trim();
     }, { day: key });
+  },
+  'routine-other': (f) => {
+    const fd = new FormData(f);
+    const label = String(fd.get('label') || '').trim();
+    if (!label) return;
+    const emoji = String(fd.get('emoji') || '').trim() || '⭐';
+    const group = fd.get('group') || 'renfo';
+    const key = S.day;
+    closeSheet();
+    let newId;
+    commit((d) => {
+      newId = E.slugify(label);
+      while (d.settings.routineElements.some((e) => e.id === newId)) newId += '-2';
+      d.settings.routineElements.push({ id: newId, label, emoji, group, hidden: false });
+      const order = E.ROUTINE_GROUPS.map((g) => g.id);
+      d.settings.routineElements = order.flatMap((g) => d.settings.routineElements.filter((e) => e.group === g));
+      const day = getDay(key, true);
+      day.routine.elements.push(newId);
+    }, { day: key, activity: '__routine' }).then(() => toast(`${esc(label)} ajouté à ta routine ✅`));
+    vibrate(20, vib());
   },
   'routine-el': (f) => {
     const fd = new FormData(f);

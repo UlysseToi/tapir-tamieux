@@ -1,5 +1,7 @@
 // Messages du tapir — tirés au hasard. Ajoute tes propres phrases dans chaque liste !
 // Tutoiement, ton complice, jamais culpabilisant.
+// Toujours dire « médaille d’argent / d’or » ou « trophée d’argent / d’or », jamais « l’argent » ou « l’or » seuls
+// (on croirait qu’il s’agit des points). Les onomatopées des trophées (« ARGENT ! », « EN OR ! ») font exception.
 
 export const MESSAGES = {
   coucou: [
@@ -30,18 +32,18 @@ export const MESSAGES = {
     'Médaille d’argent du jour ! 🥈',
     'Journée validée, le tapir est fier.',
     'Une activité, une médaille. Simple. Efficace.',
-    'L’argent du jour est dans la poche !',
+    'La médaille d’argent du jour est dans la poche !',
   ],
   medailleOr: [
     'Médaille d’or du jour ! 🥇',
     'Double dose aujourd’hui, respect.',
-    'Journée en or massif !',
+    'Médaille d’or : journée en or massif !',
     'Le tapir s’incline. Journée de champion.',
   ],
   palierArgent: [
     'Trophée d’argent ! Ça tapire fort cette semaine !',
     'Le tapir applaudit des quatre pattes !',
-    'L’argent brille déjà, l’or n’est pas loin…',
+    'Le trophée d’argent brille déjà, le trophée d’or n’est pas loin…',
   ],
   palierOr: [
     'TROPHÉE D’OR ! Semaine idéale atteinte !',

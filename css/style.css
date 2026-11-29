@@ -271,6 +271,8 @@ span.emoji-in { width: 48px; flex: none; display: grid; place-items: center; fon
 .quick .btn { flex-direction: column; min-height: 84px; gap: .15rem; padding: .5rem .3rem; font-size: .95rem; }
 .quick .btn .emo { font-size: 1.9rem; line-height: 1; }
 .quick .btn .p { font-size: .78rem; opacity: .85; font-weight: 600; }
+.quick .quick-other { font-size: 1rem; }
+.quick .qo-plus { font-weight: 900; opacity: .85; }
 .sessions { list-style: none; margin: .8rem 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
 .session {
   display: flex; align-items: center; gap: .5rem; min-width: 0;
