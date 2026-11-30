@@ -40,10 +40,25 @@ function fireConfetti(tier) {
 }
 
 const TIER_TEXT = {
-  silver: { kind: 'palierArgent', title: 'Trophée d’argent', vibe: VIBES.silver, duration: 4200 },
-  gold: { kind: 'palierOr', title: 'Trophée d’or', vibe: VIBES.gold, duration: 5200 },
-  rainbow: { kind: 'palierMulticolore', title: 'Trophée multicolore', vibe: VIBES.rainbow, duration: 6200 },
+  silver: { kind: 'palierArgent', title: 'Trophée d’argent', big: 'TROPHÉE D’ARGENT', vibe: VIBES.silver, duration: 5500 },
+  gold: { kind: 'palierOr', title: 'Trophée d’or', big: 'TROPHÉE D’OR', vibe: VIBES.gold, duration: 6500 },
+  rainbow: { kind: 'palierMulticolore', title: 'Trophée multicolore', big: 'TROPHÉE MULTICOLORE', vibe: VIBES.rainbow, duration: 8000 },
 };
+
+/** Pluie de confettis qui couvre tout l'écran pendant la célébration (plus longue pour les hauts paliers). */
+function confettiRain(tier) {
+  const c = window.confetti;
+  if (!c) return;
+  const base = { disableForReducedMotion: true, zIndex: 85 };
+  const colors = { silver: ['#E8EEF2', '#B8C4CC', '#F5F5F0', '#9FB0BA'], gold: ['#F2B90F', '#FFD84D', '#F7931E', '#FFF2B0'] }[tier]
+    || ['#ff5f6d', '#ffc371', '#f9f871', '#4ade80', '#60a5fa', '#c084fc'];
+  const len = { silver: 1800, gold: 3200, rainbow: 5200 }[tier];
+  const end = Date.now() + len;
+  (function frame() {
+    c({ ...base, particleCount: tier === 'silver' ? 2 : 4, spread: 140, startVelocity: 20, ticks: 300, gravity: 0.7, origin: { x: Math.random(), y: -0.05 }, colors });
+    if (Date.now() < end) requestAnimationFrame(frame);
+  })();
+}
 
 // ---------- Catalogue de scènes ----------
 // Chaque situation tire au hasard une entrée, des accessoires et une onomatopée, sans répéter la précédente.
@@ -59,13 +74,15 @@ export function pickNoRepeat(key, list) {
 }
 
 const ONOMATO = {
-  course: ['VROUM !', 'ZOOM !', 'FIUUU !', 'TAC TAC TAC !'],
-  natation: ['SPLASH !', 'PLOUF !', 'GLOU GLOU !'],
-  jjt: ['OSS !', 'HAJIME !', 'TAP TAP !'],
-  muscu: ['HAN !', 'POWER !', 'GRRR !'],
-  velo: ['DRING DRING !', 'VROUM !'],
-  routine: ['DRING !', 'HOP !', 'ET HOP !'],
-  medal: ['YES !', 'BRAVO !', 'TOP !'],
+  course: ['VROUM !', 'ZOOM !', 'FIUUU !', 'TAC TAC TAC !', 'SWOUSH !'],
+  natation: ['SPLASH !', 'PLOUF !', 'GLOU GLOU !', 'FLOP !'],
+  jjt: ['OSS !', 'HAJIME !', 'TAP TAP !', 'BAM !'],
+  muscu: ['HAN !', 'POWER !', 'GRRR !', 'BOUM !'],
+  velo: ['DRING DRING !', 'VROUM !', 'ZIOU !'],
+  routine: ['DRING !', 'HOP !', 'ET HOP !', 'STRETCH !', 'DEBOUT !'],
+  medal: ['YES !', 'BRAVO !', 'TOP !', 'CLING !', 'BIM !'],
+  medalRainbow: ['ARC-EN-CIEL !', 'TRIPLÉ !', 'WAOUH !', 'FABULEUX !'],
+  video: ['ACTION !', 'MOTEUR !', 'PLAY !', 'CLAP !'],
   hello: ['COUCOU !', 'HÉ !', 'YO !'],
   generic: ['BOUM !', 'YES !', 'POW !', 'HOP !'],
   silver: ['WOUHOU !', 'ARGENT !', 'CLING !'],
@@ -83,6 +100,8 @@ function propsHtml(kind, extra = '') {
     case 'jjt': return `${stars(5, '✸')}<i class="p-emoji" style="--x:8%;--y:20%">🥋</i>`;
     case 'muscu': return `${stars(4, '💥')}`;
     case 'routine': return `<i class="p-emoji p-ring" style="--x:6%;--y:16%">⏰</i>${stars(4)}`;
+    case 'medalRainbow': return `<div class="p-rainbow"></div>${stars(8, '🌈')}<i class="p-emoji p-float" style="--x:4%;--y:6%">🏅</i>`;
+    case 'video': return `<i class="p-emoji p-ring" style="--x:6%;--y:14%">🎬</i>${stars(4, '▶')}`;
     case 'medal': return `${stars(6, '⭐')}<i class="p-emoji p-float" style="--x:4%;--y:10%">${extra}</i>`;
     case 'hello': return `<i class="p-emoji p-wave" style="--x:8%;--y:18%">👋</i>`;
     default: return stars(5, '✨');
@@ -112,6 +131,7 @@ let sceneTimer = null;
  */
 export function tapirScene({ kind = 'generic', message = '', extra = '', duration = 5200, pose = 'flex' } = {}) {
   const root = document.getElementById('wink');
+  if (document.querySelector('#celebration .celebrate')) return; // la grande célébration a la priorité
   const entrance = pickNoRepeat('entrance', ENTRANCES);
   const pow = pickNoRepeat('pow-' + kind, ONOMATO[kind] || ONOMATO.generic);
   const side = entrance === 'left' ? 'side-left' : 'side-right';
@@ -144,32 +164,42 @@ export function headerReact(img) {
 }
 
 /**
- * Grande célébration de palier : tapir + trophée au centre + confettis,
+ * Grande célébration de palier, en plein écran : rayons, trophée géant, tapir, onomatopée, confettis,
  * puis le trophée « se range » dans le bloc semaine (getTarget renvoie l'élément cible).
+ * Un toucher la fait partir plus tôt.
  */
 export function celebrateTier(tier, { vibrations, getTarget, sub = '' } = {}) {
   const t = TIER_TEXT[tier];
   if (!t) return Promise.resolve();
   const root = document.getElementById('celebration');
+  document.getElementById('wink').innerHTML = ''; // pas de petit tapir par-dessus
   const pose = tier === 'silver' ? 'flex' : 'trophee';
   const entry = pickNoRepeat('tier-entry', ['v-hop', 'v-drop', 'v-spin', 'v-zoom']);
   const trophyIn = pickNoRepeat('tier-trophy', ['t-pop', 't-fall', 't-slide']);
   const pow = pickNoRepeat('pow-' + tier, ONOMATO[tier]);
+  const sparks = Array.from({ length: 14 }, (_, i) => `<i style="--i:${i};--x:${(i * 37) % 100}%;--y:${(i * 53) % 90}%">${i % 3 ? '✦' : '★'}</i>`).join('');
   root.innerHTML = `
-    <div class="celebrate ${tier} ${entry} ${trophyIn}" role="dialog" aria-label="${t.title}">
+    <div class="celebrate fs ${tier} ${entry} ${trophyIn}" role="dialog" aria-label="${t.title}" style="--dur:${t.duration}ms">
+      <div class="fs-rays" aria-hidden="true"></div>
+      <div class="fs-glow" aria-hidden="true"></div>
+      <div class="fs-sparks" aria-hidden="true">${sparks}</div>
+      <div class="fs-pow" aria-hidden="true">${pow}</div>
       <div class="stage">
         <div class="halo"></div>
-        <div class="burst">${Array.from({ length: 10 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</div>
-        ${tapirImg(pose)}
-        <div class="drops"><i></i><i></i><i></i><i></i></div>
+        <div class="burst">${Array.from({ length: 12 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</div>
         <span class="big-trophy trophy t-${tier}">🏆</span>
-        <span class="tier-pow">${pow}</span>
+        ${tapirImg(pose, { cls: 'fs-tapir' })}
+        <div class="drops"><i></i><i></i><i></i><i></i></div>
       </div>
+      <div class="fs-title">${t.big}</div>
       <div class="msg">${pick(t.kind)}</div>
       <div class="sub">${sub}</div>
+      <div class="fs-hint">Touche pour continuer</div>
+      <div class="fs-timer" aria-hidden="true"></div>
     </div>`;
   vibrate(t.vibe, vibrations);
   fireConfetti(tier);
+  confettiRain(tier);
 
   return new Promise((resolve) => {
     const el = root.firstElementChild;
@@ -181,8 +211,9 @@ export function celebrateTier(tier, { vibrations, getTarget, sub = '' } = {}) {
       el.classList.add('out');
       setTimeout(() => { root.innerHTML = ''; resolve(); }, 800);
     };
-    el.addEventListener('click', finish);
-    setTimeout(finish, reduced() ? 1800 : t.duration);
+    // petit délai avant d'accepter le toucher, pour ne pas fermer par erreur avec le doigt encore posé
+    setTimeout(() => el.addEventListener('click', finish), 700);
+    setTimeout(finish, reduced() ? 2500 : t.duration);
   });
 }
 
@@ -207,6 +238,16 @@ function flyTrophy(src, tier, target) {
     target.classList.add('medal-pop');
     setTimeout(() => target.classList.remove('medal-pop'), 800);
   }, 850);
+}
+
+/** Médaille multicolore du jour : scène du tapir avec halo arc-en-ciel et petite gerbe de confettis. */
+export function rainbowMedalScene(message, { vibrations } = {}) {
+  tapirScene({ kind: 'medalRainbow', message, duration: 6000 });
+  vibrate([60, 40, 60, 40, 120], vibrations);
+  const c = window.confetti;
+  if (!c) return;
+  const colors = ['#ff5f6d', '#ffc371', '#f9f871', '#4ade80', '#60a5fa', '#c084fc'];
+  c({ disableForReducedMotion: true, zIndex: 85, particleCount: 70, spread: 70, angle: 115, startVelocity: 45, origin: { x: 0.9, y: 0.85 }, colors });
 }
 
 /** Le tapir fait un clin d'œil depuis le coin de l'écran. */

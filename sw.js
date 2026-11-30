@@ -3,7 +3,7 @@
 
 import { runPendingBackup } from './js/drive-core.js';
 
-const CACHE_VERSION = 'tapir-v1.7.6';
+const CACHE_VERSION = 'tapir-v1.8.0';
 
 const PRECACHE = [
   './',

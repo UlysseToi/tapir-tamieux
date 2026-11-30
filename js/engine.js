@@ -1,7 +1,7 @@
 // Tapir Tamieux — moteur de calcul (fonctions pures, testées dans tests/engine.test.js)
 // Les points, médailles, pourcentages et trophées sont TOUJOURS recalculés à partir des données brutes.
 
-export const DATA_VERSION = 2;
+export const DATA_VERSION = 3;
 
 export const TIERS = ['silver', 'gold', 'rainbow'];
 
@@ -69,6 +69,19 @@ export const SIMPLE_FIELDS = {
   reps: { label: 'Répétitions', unit: '', emoji: '🔁' },
 };
 
+/**
+ * Infos qu'on peut noter à côté de chaque case cochée d'une catégorie « cases à cocher »
+ * (ex. muscu : Bras → 4 séries × 12 reps à 20 kg). Stockées dans session.choiceDetails[idCatégorie][choix].
+ */
+export const DETAIL_METRICS = {
+  sets: { label: 'Séries', short: 'séries', key: 'sets' },
+  reps: { label: 'Reps', short: 'reps', key: 'reps' },
+  weight: { label: 'Poids (kg)', short: 'kg', key: 'weightKg' },
+  duration: { label: 'Durée', short: 'durée', key: 'durationMin' },
+  distance: { label: 'Distance (km)', short: 'km', key: 'distanceKm' },
+  text: { label: 'Info', short: 'info', key: 'text' },
+};
+
 /** Identifiant de stockage d'une catégorie dans une séance. */
 export function fieldKey(f) {
   return f.type === 'choices' || f.type === 'number' || f.type === 'text' ? f.id : f.type;
@@ -91,9 +104,9 @@ export const ACTIVITY_TEMPLATES = [
   {
     label: 'Muscu', emoji: '🏋️', equivalentTo: 'course',
     fields: [
-      { type: 'choices', id: 'c-zones', label: 'Zones travaillées', options: ['Bras', 'Pecs', 'Dos', 'Épaules', 'Jambes', 'Abdos', 'Fessiers'] },
+      { type: 'choices', id: 'c-zones', label: 'Zones travaillées', options: ['Bras', 'Pecs', 'Dos', 'Épaules', 'Jambes', 'Abdos', 'Fessiers'], details: ['sets', 'reps', 'weight'] },
       { type: 'text', id: 't-exercices', label: 'Exercices' },
-      { type: 'duration' }, { type: 'weight' }, { type: 'sets' }, { type: 'reps' },
+      { type: 'duration' },
     ],
   },
   { label: 'Vélo', emoji: '🚴', equivalentTo: 'course', fields: [{ type: 'distance' }, { type: 'duration' }, { type: 'number', id: 'n-denivele', label: 'Dénivelé', unit: 'm' }] },
@@ -170,6 +183,18 @@ export function migrate(input) {
     const ordered = defs.map((d) => ({ ...d, ...(byId.get(d.id) || {}), group: d.group }));
     const extra = s.routineElements.filter((e) => !defs.some((d) => d.id === e.id));
     s.routineElements = [...ordered.filter((e) => e.id !== 'autre'), ...extra, ...ordered.filter((e) => e.id === 'autre')];
+  }
+  // v2 → v3 : infos par case cochée (séries, reps, poids) pour les zones de la muscu
+  if (data.version < 3) {
+    for (const a of s.activities) {
+      for (const f of a.fields || []) {
+        if (f.type === 'choices' && f.id === 'c-zones' && !Array.isArray(f.details)) f.details = ['sets', 'reps', 'weight'];
+      }
+    }
+  }
+  for (const e of s.routineElements) {
+    if (!Array.isArray(e.links)) e.links = [];
+    if (e.linkId && !e.links.some((l) => l.id === e.linkId && !l.deleted)) e.linkId = null;
   }
   s.tiers = s.tiers || {};
   for (const m of MODES) {
@@ -298,6 +323,7 @@ export function dayActivityCount(data, key) {
 }
 
 export function medalFor(count) {
+  if (count >= 3) return 'rainbow';
   if (count >= 2) return 'gold';
   if (count === 1) return 'silver';
   return null;
@@ -307,7 +333,8 @@ export function dayMedal(data, key) {
   return medalFor(dayActivityCount(data, key));
 }
 
-export const MEDAL_EMOJI = { gold: '🥇', silver: '🥈' };
+export const MEDAL_EMOJI = { rainbow: '🏅', gold: '🥇', silver: '🥈' };
+export const MEDAL_RANK = { null: 0, undefined: 0, silver: 1, gold: 2, rainbow: 3 };
 
 // ---------- Semaines ----------
 
@@ -393,6 +420,7 @@ export function weekSummary(data, monday) {
     tier: tierFor(points, thresholds),
     days,
     medals: {
+      rainbow: days.filter((d) => d.medal === 'rainbow').length,
       gold: days.filter((d) => d.medal === 'gold').length,
       silver: days.filter((d) => d.medal === 'silver').length,
     },
@@ -469,6 +497,128 @@ export function weekRunStats(data, monday, activityId = 'course') {
     }
   }
   return { count, km: Math.round(km * 100) / 100, pace: paceKm > 0 ? paceMin / paceKm : null };
+}
+
+// ---------- Liens vidéo de la routine et compteurs ----------
+
+/** Liens (vidéos) encore visibles d'un élément de routine. */
+export function liveLinks(el) {
+  return ((el && el.links) || []).filter((l) => !l.deleted);
+}
+
+/** Lien en cours d'un élément de routine (ou null). */
+export function currentLink(el) {
+  if (!el || !el.linkId) return null;
+  return liveLinks(el).find((l) => l.id === el.linkId) || null;
+}
+
+/** Normalise une adresse saisie (ajoute https:// si besoin). Retourne null si ce n'est pas une adresse. */
+export function normalizeUrl(input) {
+  const s = String(input || '').trim();
+  if (!s) return null;
+  for (const cand of [s, 'https://' + s]) {
+    try {
+      const u = new URL(cand);
+      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname.includes('.')) return u.href;
+    } catch { /* essai suivant */ }
+  }
+  return null;
+}
+
+/**
+ * Compteurs d'un élément de routine selon le lien (vidéo) utilisé chaque jour (day.routine.links[idÉlément]).
+ * Une « série » = des jours consécutifs (parmi les jours où l'élément est fait) avec le même lien :
+ * changer de vidéo remet le compteur à 0, revenir à une ancienne vidéo repart aussi de 0.
+ * Retourne { current, done, runs, per: { idLien: { total, passages, best, last } } }.
+ * - current : nombre de fois d'affilée avec le lien en cours (0 si on vient d'en changer)
+ * - done : nombre total de jours où l'élément a été fait
+ */
+export function linkStats(data, elId) {
+  const el = (data.settings.routineElements || []).find((e) => e.id === elId);
+  const runs = [];
+  let done = 0;
+  for (const k of Object.keys(data.days).sort()) {
+    const r = data.days[k] && data.days[k].routine;
+    if (!r || !Array.isArray(r.elements) || !r.elements.includes(elId)) continue;
+    done++;
+    const lid = (r.links && r.links[elId]) || null;
+    const last = runs[runs.length - 1];
+    if (last && last.linkId === lid) { last.count++; last.to = k; } else runs.push({ linkId: lid, count: 1, from: k, to: k });
+  }
+  const per = {};
+  for (const run of runs) {
+    if (!run.linkId) continue;
+    const p = (per[run.linkId] = per[run.linkId] || { total: 0, passages: 0, best: 0, last: null });
+    p.total += run.count;
+    p.passages++;
+    p.best = Math.max(p.best, run.count);
+    p.last = run.to;
+  }
+  const lastRun = runs[runs.length - 1];
+  const cur = el && el.linkId;
+  const current = cur && lastRun && lastRun.linkId === cur ? lastRun.count : 0;
+  return { current, done, runs, per };
+}
+
+// ---------- Compteurs pour les statistiques ----------
+
+/** Jours (clés) compris entre from et to inclus (from null = depuis le début). */
+function daysIn(data, from, to) {
+  return Object.keys(data.days).filter((k) => (!from || k >= from) && (!to || k <= to)).sort();
+}
+
+/**
+ * Compteurs sur une période : routines, éléments de routine, séances par activité.
+ * Retourne { routines, routineElements: { id: n }, activities: { id: { count, km, min } } }.
+ */
+export function periodCounts(data, from = null, to = null) {
+  const out = { routines: 0, routineElements: {}, activities: {} };
+  for (const k of daysIn(data, from, to)) {
+    const day = data.days[k];
+    const els = day && day.routine && Array.isArray(day.routine.elements) ? [...new Set(day.routine.elements)] : [];
+    if (els.length) out.routines++;
+    for (const id of els) out.routineElements[id] = (out.routineElements[id] || 0) + 1;
+    for (const s of sessionsOf(day)) {
+      const a = (out.activities[s.activity] = out.activities[s.activity] || { count: 0, km: 0, min: 0 });
+      a.count++;
+      a.km += Number(s.distanceKm) || 0;
+      a.min += Number(s.durationMin) || 0;
+    }
+  }
+  for (const a of Object.values(out.activities)) a.km = Math.round(a.km * 100) / 100;
+  return out;
+}
+
+/**
+ * Statistiques par case cochée (ex. par exercice de muscu) pour une catégorie d'une activité :
+ * { choix: { sessions, sets, reps, maxWeight, lastWeight, last } }.
+ * reps = total des répétitions (séries × reps quand les deux sont notés).
+ */
+export function choiceStats(data, activityId, fieldId, from = null, to = null) {
+  const out = {};
+  for (const k of daysIn(data, from, to)) {
+    for (const s of sessionsOf(data.days[k])) {
+      if (s.activity !== activityId) continue;
+      const picked = (s.choices && s.choices[fieldId]) || [];
+      const det = (s.choiceDetails && s.choiceDetails[fieldId]) || {};
+      for (const opt of picked) {
+        const o = (out[opt] = out[opt] || { sessions: 0, sets: 0, reps: 0, maxWeight: null, lastWeight: null, last: null });
+        o.sessions++;
+        o.last = k;
+        const d = det[opt] || {};
+        const sets = Number(d.sets) || 0;
+        const reps = Number(d.reps) || 0;
+        o.sets += sets;
+        o.reps += sets && reps ? sets * reps : reps;
+        const w = Number(d.weightKg);
+        if (w > 0) {
+          o.maxWeight = o.maxWeight == null ? w : Math.max(o.maxWeight, w);
+          o.lastWeight = w;
+        }
+      }
+    }
+  }
+  return out;
 }
 
 // ---------- Durées et allure ----------

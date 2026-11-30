@@ -324,3 +324,82 @@ test('routine : active par défaut, renommable, et les points passés restent si
   assert.equal(E.dayPoints(again, '2026-11-30'), 2); // rien n'est perdu
   assert.equal(E.migrate({ settings: { routine: { enabled: true, name: '  ' } }, days: {} }).settings.routine.name, 'Routine matinale');
 });
+
+test('médaille multicolore du jour dès 3 activités', () => {
+  const d = dataWith({
+    '2026-11-30': { routine: routine('yoga'), sessions: [run(), jjt()] },
+    '2026-12-01': { sessions: [jjt(), jjt(), run()] },
+    '2026-12-02': { routine: routine('yoga', 'abdos', 'pompes'), sessions: [run()] },
+  });
+  assert.equal(E.dayMedal(d, '2026-11-30'), 'rainbow');
+  assert.equal(E.dayMedal(d, '2026-12-01'), 'rainbow');
+  assert.equal(E.dayMedal(d, '2026-12-02'), 'gold'); // la routine compte pour 1, même avec 3 éléments
+  assert.equal(E.medalFor(3), 'rainbow');
+  assert.equal(E.medalFor(7), 'rainbow');
+  assert.equal(E.weekSummary(d, '2026-11-30').medals.rainbow, 2);
+});
+
+test('compteurs de vidéo : changer de lien remet à 0, revenir à une ancienne vidéo aussi', () => {
+  const d = dataWith();
+  const abdos = d.settings.routineElements.find((e) => e.id === 'abdos');
+  abdos.links = [{ id: 'v1', url: 'https://youtu.be/1' }, { id: 'v2', url: 'https://youtu.be/2' }];
+  const day = (lid) => ({ routine: { elements: ['abdos'], links: { abdos: lid } } });
+  // vidéo 1 pendant 3 jours (avec un jour de repos au milieu), puis vidéo 2 pendant 2 jours
+  d.days = { '2026-11-01': day('v1'), '2026-11-02': day('v1'), '2026-11-04': day('v1'), '2026-11-05': day('v2'), '2026-11-06': day('v2') };
+  abdos.linkId = 'v2';
+  let st = E.linkStats(d, 'abdos');
+  assert.equal(st.current, 2);
+  assert.equal(st.done, 5);
+  assert.deepEqual(st.per.v1, { total: 3, passages: 1, best: 3, last: '2026-11-04' });
+  // on repasse à la vidéo 1 : compteur à 0 tant qu'on ne l'a pas refaite
+  abdos.linkId = 'v1';
+  assert.equal(E.linkStats(d, 'abdos').current, 0);
+  d.days['2026-11-07'] = day('v1');
+  st = E.linkStats(d, 'abdos');
+  assert.equal(st.current, 1);
+  assert.equal(st.per.v1.total, 4);
+  assert.equal(st.per.v1.passages, 2);
+  assert.equal(st.per.v1.best, 3);
+  // jour sans lien (avant les vidéos) : ne compte pour aucune vidéo
+  d.days['2026-10-30'] = { routine: { elements: ['abdos'] } };
+  assert.equal(E.linkStats(d, 'abdos').per.v1.total, 4);
+});
+
+test('adresses des vidéos', () => {
+  assert.equal(E.normalizeUrl('youtu.be/abc'), 'https://youtu.be/abc');
+  assert.equal(E.normalizeUrl('https://www.youtube.com/watch?v=x'), 'https://www.youtube.com/watch?v=x');
+  assert.equal(E.normalizeUrl('pas une adresse'), null);
+  assert.equal(E.normalizeUrl(''), null);
+});
+
+test('compteurs de la période et stats par exercice', () => {
+  const muscu = { id: E.uid(), activity: 'muscu', choices: { 'c-zones': ['Bras', 'Dos'] },
+    choiceDetails: { 'c-zones': { Bras: { sets: 4, reps: 12, weightKg: 20 }, Dos: { reps: 30 } } } };
+  const muscu2 = { id: E.uid(), activity: 'muscu', choices: { 'c-zones': ['Bras'] }, choiceDetails: { 'c-zones': { Bras: { sets: 3, reps: 10, weightKg: 22.5 } } } };
+  const d = dataWith({
+    '2026-11-30': { routine: routine('yoga', 'abdos'), sessions: [run(), muscu] },
+    '2026-12-01': { routine: routine('yoga'), sessions: [{ ...run(), distanceKm: 7.2, durationMin: 40 }, muscu2] },
+  });
+  const c = E.periodCounts(d);
+  assert.equal(c.routines, 2);
+  assert.equal(c.routineElements.yoga, 2);
+  assert.equal(c.routineElements.abdos, 1);
+  assert.equal(c.activities.course.count, 2);
+  assert.equal(c.activities.course.km, 7.2);
+  assert.equal(E.periodCounts(d, '2026-12-01').activities.course.count, 1);
+  const cs = E.choiceStats(d, 'muscu', 'c-zones');
+  assert.deepEqual(cs.Bras, { sessions: 2, sets: 7, reps: 78, maxWeight: 22.5, lastWeight: 22.5, last: '2026-12-01' });
+  assert.equal(cs.Dos.reps, 30);
+});
+
+test('migration v3 : infos par case pour les zones de la muscu, liens des éléments', () => {
+  const old = E.defaultData();
+  old.version = 2;
+  old.settings.activities.push({ id: 'muscu', label: 'Muscu', emoji: '🏋️', equivalentTo: 'course', fields: [{ type: 'choices', id: 'c-zones', label: 'Zones', options: ['Bras'] }] });
+  const m = E.migrate(old);
+  assert.deepEqual(m.settings.activities.find((a) => a.id === 'muscu').fields[0].details, ['sets', 'reps', 'weight']);
+  assert.ok(m.settings.routineElements.every((e) => Array.isArray(e.links)));
+  // déjà en v3 : un choix sans infos reste sans infos
+  const again = E.migrate({ ...m, settings: { ...m.settings, activities: m.settings.activities.map((a) => (a.id === 'muscu' ? { ...a, fields: [{ ...a.fields[0], details: [] }] } : a)) } });
+  assert.deepEqual(again.settings.activities.find((a) => a.id === 'muscu').fields[0].details, []);
+});

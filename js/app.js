@@ -3,9 +3,9 @@
 import * as E from './engine.js';
 import * as DB from './db.js';
 import * as Drive from './drive.js';
-import { pick } from './messages.js';
+import { pick, pickSession } from './messages.js';
 import { tapirImg } from './tapir.js';
-import { celebrateTier, toast, vibrate, VIBES, popMedal, tapirScene, sceneKindFor, headerReact } from './celebrate.js';
+import { celebrateTier, toast, vibrate, VIBES, popMedal, tapirScene, sceneKindFor, headerReact, rainbowMedalScene } from './celebrate.js';
 import { barChart, lineChart } from './charts.js';
 import { APP_VERSION, GOOGLE_CLIENT_ID } from './config.js';
 
@@ -97,6 +97,123 @@ function routineEl(id) {
   return S.data.settings.routineElements.find((e) => e.id === id) || { id, label: 'Élément supprimé', emoji: '❔', group: 'autre', orphan: true };
 }
 
+// ---------- Vidéos (liens) des éléments de routine ----------
+
+/** Note dans la journée quelle vidéo a servi pour un élément coché (ou l'efface s'il est décoché). */
+function recordLink(day, elId, on) {
+  const el = S.data.settings.routineElements.find((e) => e.id === elId);
+  const links = { ...(day.routine.links || {}) };
+  const cur = E.currentLink(el);
+  if (on && cur) links[elId] = cur.id;
+  else delete links[elId];
+  if (Object.keys(links).length) day.routine.links = links;
+  else delete day.routine.links;
+}
+
+const VIDEO_MILESTONES = [5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200, 300, 365, 500];
+
+/** Message du tapir si un compteur de vidéo atteint un cap ce jour-là (5e, 10e, 20e fois…). */
+function videoMilestone(key) {
+  const day = getDay(key);
+  if (!day) return null;
+  for (const id of day.routine.elements) {
+    const el = S.data.settings.routineElements.find((e) => e.id === id);
+    const link = E.currentLink(el);
+    if (!link || (day.routine.links || {})[id] !== link.id) continue;
+    const st = E.linkStats(S.data, id);
+    const lastRun = st.runs[st.runs.length - 1];
+    if (lastRun && lastRun.to === key && VIDEO_MILESTONES.includes(st.current)) {
+      return pick('compteurVideo', { n: st.current, el: el.label, video: link.title || 'la vidéo' });
+    }
+  }
+  return null;
+}
+
+function fmtLinkHost(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
+}
+
+/** Fiche « Vidéos » : tous les éléments de la routine avec leur vidéo en cours et leur compteur. */
+function videosAllSheet() {
+  const els = S.data.settings.routineElements.filter((e) => !e.hidden);
+  openSheet(`
+    <div class="sheet-title"><span class="emo" aria-hidden="true">🎬</span><h2>Mes vidéos</h2><button type="button" class="icon-btn close" data-act="close-sheet" aria-label="Fermer">✕</button></div>
+    <p class="small muted" style="margin-top:0">Ajoute un lien (YouTube ou autre) à un élément : le bouton ▶ l’ouvre depuis la routine, et le tapir compte combien de fois d’affilée tu fais la même vidéo.</p>
+    <div class="pick-list">
+      ${els.map((e) => {
+        const link = E.currentLink(e);
+        const n = E.liveLinks(e).length;
+        return `<button type="button" class="btn ghost video-row" data-act="video-open-el" data-id="${esc(e.id)}" data-from="all">
+          <span class="emo" aria-hidden="true">${pict(e.emoji)}</span>
+          <span class="vr-info"><span class="vr-name">${esc(e.label)}</span>
+          <span class="vr-sub small">${link ? `▶ ${esc(link.title || fmtLinkHost(link.url))} · 🔁 ${E.linkStats(S.data, e.id).current}` : n ? `${n} vidéo${n > 1 ? 's' : ''} · aucune en cours` : 'Pas de vidéo'}</span></span>
+          <span class="p" aria-hidden="true">›</span></button>`;
+      }).join('')}
+    </div>`);
+}
+
+/** Fiche des vidéos d'un élément : vidéo en cours, ajout d'un lien, historique avec compteurs. */
+function videoSheet(elId, { from = null } = {}) {
+  const el = S.data.settings.routineElements.find((e) => e.id === elId);
+  if (!el) return;
+  const st = E.linkStats(S.data, elId);
+  const cur = E.currentLink(el);
+  const links = E.liveLinks(el).slice().reverse(); // la plus récente en haut
+  const row = (l) => {
+    const p = st.per[l.id] || { total: 0, passages: 0, best: 0, last: null };
+    const isCur = cur && cur.id === l.id;
+    return `<div class="video-item ${isCur ? 'current' : ''}">
+      <div class="vi-head">
+        <a class="vi-play" href="${esc(l.url)}" target="_blank" rel="noopener" aria-label="Ouvrir ${esc(l.title || 'la vidéo')}">▶</a>
+        <div class="vi-info"><div class="vi-title">${esc(l.title || 'Vidéo')}${isCur ? ' <span class="vi-badge">en cours</span>' : ''}</div>
+          <div class="small muted vi-url">${esc(fmtLinkHost(l.url))}</div></div>
+      </div>
+      <div class="vi-stats small">${isCur ? `<b>🔁 ${st.current} d’affilée</b> · ` : ''}${p.total} fois en tout · ${p.passages} passage${p.passages > 1 ? 's' : ''}${p.best ? ` · record ${p.best} d’affilée` : ''}${p.last ? ` · dernière fois le ${esc(fmtShortDate(p.last))}` : ''}</div>
+      <div class="vi-actions">
+        ${isCur ? '' : `<button type="button" class="btn small" data-act="video-use" data-el="${esc(elId)}" data-link="${esc(l.id)}">Reprendre cette vidéo</button>`}
+        <button type="button" class="btn ghost small" data-act="video-rename" data-el="${esc(elId)}" data-link="${esc(l.id)}">✏️ Renommer</button>
+        <button type="button" class="btn ghost small" data-act="video-delete" data-el="${esc(elId)}" data-link="${esc(l.id)}" aria-label="Supprimer ${esc(l.title || 'la vidéo')}">🗑️</button>
+      </div>
+    </div>`;
+  };
+  openSheet(`
+    ${from === 'all' ? '<button type="button" class="btn ghost small back-btn" data-act="videos-all">‹ Toutes les vidéos</button>' : ''}
+    <div class="sheet-title"><span class="emo" aria-hidden="true">${pict(el.emoji)}</span><h2>${esc(el.label)} · vidéos</h2><button type="button" class="icon-btn close" data-act="close-sheet" aria-label="Fermer">✕</button></div>
+    <div class="video-now ${cur ? '' : 'none'}">
+      ${cur ? `<div class="vn-count"><span class="vn-n">${st.current}</span><span class="small">fois d’affilée</span></div>
+        <div class="vn-info"><div class="vi-title">${esc(cur.title || 'Vidéo')}</div><div class="small muted">${esc(fmtLinkHost(cur.url))}</div>
+        <a class="btn primary small" href="${esc(cur.url)}" target="_blank" rel="noopener" style="margin-top:.4rem">▶ Ouvrir la vidéo</a></div>`
+        : `<p class="small muted" style="margin:0">Pas de vidéo en cours pour ${esc(el.label)}.</p>`}
+    </div>
+    <p class="small muted">${esc(el.label)} : ${st.done} fois en tout depuis le début, toutes vidéos confondues.</p>
+    <form data-form="video-add" autocomplete="off">
+      <input type="hidden" name="el" value="${esc(elId)}"><input type="hidden" name="from" value="${esc(from || '')}">
+      <label class="field"><span>${cur ? 'Changer de vidéo : nouveau lien' : 'Lien de la vidéo'}</span><input name="url" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://youtu.be/…" required></label>
+      <label class="field"><span>Nom (facultatif)</span><input name="title" type="text" maxlength="60" placeholder="Vidéo ${E.liveLinks(el).length + 1}"></label>
+      <p class="small" id="video-error" style="color:var(--danger);margin:-.4rem 0 .6rem"></p>
+      <button type="submit" class="btn primary block">${cur ? '🔄 Utiliser cette nouvelle vidéo' : '➕ Ajouter la vidéo'}</button>
+      ${cur ? '<p class="small muted" style="margin:.4rem 0 0">Le compteur repart de 0 avec la nouvelle vidéo. L’ancienne reste dans l’historique avec ses compteurs.</p>' : ''}
+    </form>
+    ${links.length ? `<h3 style="margin-top:1.2rem">Historique des vidéos</h3><div class="video-list">${links.map(row).join('')}</div>` : ''}
+    ${cur ? `<button type="button" class="link-btn small" data-act="video-none" data-el="${esc(elId)}" style="margin-top:.6rem">Ne plus utiliser de vidéo pour ${esc(el.label)}</button>` : ''}`,
+  (sh) => { sh.dataset.videoEl = elId; sh.dataset.videoFrom = from || ''; });
+}
+
+/** Rouvre la fiche vidéo en cours (après une modification). */
+function refreshVideoSheet() {
+  const sh = $('#sheet-root .sheet');
+  if (sh && sh.dataset.videoEl) videoSheet(sh.dataset.videoEl, { from: sh.dataset.videoFrom || null });
+}
+
+/** Change la vidéo en cours d'un élément ; si l'élément est déjà coché aujourd'hui, la journée suit. */
+function setCurrentLink(d, elId, linkId) {
+  const el = d.settings.routineElements.find((e) => e.id === elId);
+  if (!el) return;
+  el.linkId = linkId;
+  const day = d.days[today()];
+  if (day && day.routine && (day.routine.elements || []).includes(elId)) recordLink(day, elId, true);
+}
+
 function trophyHtml(tier, small = false) {
   const sm = small ? ' sm' : '';
   if (tier === 'empty') return `<span class="trophy-empty${sm}" title="Semaine vide" aria-label="Semaine vide"></span>`;
@@ -105,9 +222,25 @@ function trophyHtml(tier, small = false) {
   return `<span class="trophy t-${tier}${sm}" role="img" aria-label="${lbl}" title="${lbl}">🏆</span>`;
 }
 
+const MEDAL_NAME = { rainbow: 'multicolore', gold: 'd’or', silver: 'd’argent' };
+
 function medalHtml(medal, cls = '') {
   if (!medal) return `<span class="medal-empty ${cls}" aria-label="Pas encore de médaille"></span>`;
-  return `<span class="medal-big ${cls}" role="img" aria-label="Médaille ${medal === 'gold' ? 'd’or' : 'd’argent'}">${E.MEDAL_EMOJI[medal]}</span>`;
+  return `<span class="medal-big ${cls}" role="img" aria-label="Médaille ${MEDAL_NAME[medal]}">${medalEmo(medal)}</span>`;
+}
+
+/** Emoji d'une médaille (la multicolore a son reflet arc-en-ciel). */
+function medalEmo(medal) {
+  if (!medal) return '';
+  return medal === 'rainbow' ? `<span class="medal-rainbow">${E.MEDAL_EMOJI.rainbow}</span>` : E.MEDAL_EMOJI[medal];
+}
+
+/** Texte sous la médaille du jour. */
+function medalSub(medal) {
+  if (medal === 'rainbow') return 'Médaille multicolore du jour 🌈';
+  if (medal === 'gold') return 'Médaille d’or · encore une activité pour la multicolore';
+  if (medal === 'silver') return 'Médaille d’argent · encore une activité pour la médaille d’or';
+  return 'Une activité = une médaille';
 }
 
 const fmtNum = (n) => String(n).replace('.', ',');
@@ -117,7 +250,8 @@ function sessionDetails(s) {
   const a = act(s.activity);
   for (const ch of Object.entries(s.choices || {})) {
     const f = E.activityFields(a).find((x) => x.id === ch[0]);
-    if (ch[1] && ch[1].length) parts.push(`${f ? f.label + ' : ' : ''}${ch[1].join(', ')}`);
+    const det = (s.choiceDetails && s.choiceDetails[ch[0]]) || {};
+    if (ch[1] && ch[1].length) parts.push(`${f ? f.label + ' : ' : ''}${ch[1].map((o) => (det[o] ? `${o} (${choiceDetailText(det[o])})` : o)).join(', ')}`);
   }
   if (s.distanceKm) parts.push(`${fmtNum(s.distanceKm)} km`);
   if (s.durationMin) parts.push(E.formatDuration(s.durationMin));
@@ -137,6 +271,19 @@ function sessionDetails(s) {
   }
   if (s.note) parts.push(`« ${s.note} »`);
   return parts.join(' · ');
+}
+
+/** « 4×12 · 20 kg » pour les infos d'une case cochée. */
+function choiceDetailText(d) {
+  const p = [];
+  if (d.sets && d.reps) p.push(`${d.sets}×${d.reps}`);
+  else if (d.sets) p.push(`${d.sets} séries`);
+  else if (d.reps) p.push(`${d.reps} reps`);
+  if (d.weightKg != null) p.push(`${fmtNum(d.weightKg)} kg`);
+  if (d.durationMin) p.push(E.formatDuration(d.durationMin));
+  if (d.distanceKm != null) p.push(`${fmtNum(d.distanceKm)} km`);
+  if (d.text) p.push(d.text);
+  return p.join(' · ');
 }
 
 function act(id) {
@@ -199,6 +346,7 @@ async function commit(mutate, { day = S.day, week = null, feedback = null, activ
   render();
 
   const medalAfter = E.dayMedal(S.data, day);
+  const medalUp = E.MEDAL_RANK[medalAfter] > E.MEDAL_RANK[medalBefore];
   if (c.toCelebrate) {
     if (feedback === 'session') vibrate(VIBES.session, vib());
     await celebrateTier(c.toCelebrate, {
@@ -206,20 +354,27 @@ async function commit(mutate, { day = S.day, week = null, feedback = null, activ
       sub: `${MODE[sum.mode].emoji} ${sum.points} / ${sum.ideal} · ${sum.percent} %`,
       getTarget: () => (S.view === 'today' ? $('#week-trophy') : null),
     });
-    return;
+    if (medalUp) popMedal($('#day-medal'));
+    return { trophy: c.toCelebrate, medalUp, medal: medalAfter };
   }
-  const rank = { null: 0, silver: 1, gold: 2 };
   if (activity === '__routine') {
     // routine en cours de saisie : pas de tapir avant « Valider ma routine »
-    if (rank[medalAfter] > rank[medalBefore]) popMedal($('#day-medal'));
-  } else if (rank[medalAfter] > rank[medalBefore]) {
+    if (medalUp) popMedal($('#day-medal'));
+  } else if (medalUp) {
     popMedal($('#day-medal'));
-    const kind = activity === '__routine' ? 'routine' : activity ? sceneKindFor(act(activity)) : 'medal';
-    tapirScene({ kind: kind === 'generic' ? 'medal' : kind, extra: E.MEDAL_EMOJI[medalAfter], message: `${pick(medalAfter === 'gold' ? 'medailleOr' : 'medailleArgent')} 😉` });
+    if (feedback === 'session' || activity) medalScene(medalAfter, activity ? sceneKindFor(act(activity)) : 'medal');
   } else if (feedback === 'session') {
-    tapirScene({ kind: sceneKindFor(act(activity)), message: pick('seanceValidee') });
+    const kind = sceneKindFor(act(activity));
+    tapirScene({ kind, message: pickSession(kind) });
   }
   if (feedback === 'session') vibrate(VIBES.session, vib());
+  return { trophy: null, medalUp, medal: medalAfter };
+}
+
+/** Le tapir annonce la médaille du jour (la multicolore a sa scène arc-en-ciel). */
+function medalScene(medal, kind = 'medal') {
+  if (medal === 'rainbow') { rainbowMedalScene(pick('medailleMulticolore'), { vibrations: vib() }); return; }
+  tapirScene({ kind: kind === 'generic' ? 'medal' : kind, extra: E.MEDAL_EMOJI[medal], message: `${pick(medal === 'gold' ? 'medailleOr' : 'medailleArgent')} 😉` });
 }
 
 async function replaceAllData(newData, { updatedAt } = {}) {
@@ -270,8 +425,15 @@ function renderToday() {
   const isToday = key === t;
   const rel = relDay(key);
 
-  const chip = (e) => `<button type="button" class="chip" data-act="toggle-routine" data-id="${esc(e.id)}" aria-pressed="${done.has(e.id)}">
-        <span class="emo" aria-hidden="true">${pict(e.emoji)}</span>${esc(e.label)}<span class="check" aria-hidden="true"></span></button>`;
+  const chip = (e) => {
+    const link = E.currentLink(e);
+    const btn = `<button type="button" class="chip" data-act="toggle-routine" data-id="${esc(e.id)}" aria-pressed="${done.has(e.id)}">
+        <span class="emo" aria-hidden="true">${pict(e.emoji)}</span><span class="chip-label">${esc(e.label)}</span><span class="check" aria-hidden="true"></span></button>`;
+    if (!link) return btn;
+    const n = E.linkStats(S.data, e.id).current;
+    return `<div class="chip-wrap ${done.has(e.id) ? 'on' : ''}">${btn}<a class="chip-play" href="${esc(link.url)}" target="_blank" rel="noopener" aria-label="Ouvrir la vidéo ${esc(link.title || '')} pour ${esc(e.label)} (${n} fois d’affilée)">
+      <span class="cp-play" aria-hidden="true">▶</span><span class="cp-title">${esc(link.title || 'Vidéo')}</span><span class="cp-count" aria-hidden="true">🔁 ${n}</span></a></div>`;
+  };
   const orphans = [...done].filter((id) => !els.some((e) => e.id === id)).map(routineEl);
   const chips = E.ROUTINE_GROUPS.map((g) => {
     const list = [...els.filter((e) => e.group === g.id && (!e.hidden || done.has(e.id))), ...(g.id === 'autre' ? orphans : [])];
@@ -318,7 +480,7 @@ function renderToday() {
       <div class="day-medal-row">
         <span id="day-medal">${medalHtml(medal)}</span>
         <div><div class="title" style="font-size:1.3rem">${E.dayPoints(S.data, key)} pts</div>
-        <div class="small muted">${medal === 'gold' ? 'Médaille d’or du jour' : medal === 'silver' ? 'Médaille d’argent · encore une activité pour la médaille d’or' : 'Une activité = une médaille'}</div></div>
+        <div class="small muted">${medalSub(medal)}</div></div>
       </div>
       ${nothing ? emptyState('videAujourdhui') : ''}
     </section>
@@ -335,7 +497,10 @@ function renderToday() {
       ${chips}
       <div class="routine-foot">
         <span class="small muted">${nb ? esc(E.routineLabel(nb)) : '≈ 10 min par élément · 1 pt chacun'}${day.routine.durationMin ? ` · ${E.formatDuration(day.routine.durationMin)}` : ''}${day.routine.note ? ` · « ${esc(day.routine.note)} »` : ''}</span>
-        <button type="button" class="btn ghost small" data-act="routine-details">📝 Détails</button>
+        <span class="routine-foot-btns">
+          <button type="button" class="btn ghost small" data-act="videos-all">🎬 Vidéos</button>
+          <button type="button" class="btn ghost small" data-act="routine-details">📝 Détails</button>
+        </span>
       </div>
       ${nb ? `<button type="button" class="btn primary block" data-act="routine-validate" style="margin-top:.7rem">✅ Valider ma routine</button>` : ''}
     </section>`}
@@ -498,7 +663,7 @@ function weekCard(monday, { selected = null, inSheet = false } = {}) {
     .map((d, i) => {
       const future = d.key > t;
       const cls = ['wd', d.key === selected ? 'sel' : '', d.key === t ? 'today' : '', future ? 'future' : ''].join(' ');
-      const medal = d.medal ? E.MEDAL_EMOJI[d.medal] : '<span class="dot"></span>';
+      const medal = d.medal ? medalEmo(d.medal) : '<span class="dot"></span>';
       return `<button type="button" class="${cls}" data-act="goto-day" data-day="${d.key}" ${future ? 'disabled' : ''} aria-label="${esc(fmtDayLong(d.key))}">
         <span class="l">${DAY_LETTERS[i]}</span><span class="m">${medal}</span></button>`;
     })
@@ -578,6 +743,7 @@ function renderMonth() {
   const isCurrentMonth = ym === t.slice(0, 7);
   let rows = '';
   let monthPts = 0;
+  let rainbow = 0;
   let gold = 0;
   let silver = 0;
   for (let mon = E.mondayOf(first); mon <= last; mon = E.addDays(mon, 7)) {
@@ -587,12 +753,13 @@ function renderMonth() {
       const future = d.key > t;
       if (inMonth) {
         monthPts += d.points;
+        if (d.medal === 'rainbow') rainbow++;
         if (d.medal === 'gold') gold++;
         if (d.medal === 'silver') silver++;
       }
       const cls = ['cal-day', inMonth ? '' : 'out', d.key === t ? 'today' : '', future ? 'future' : '', d.medal ? 'has' : ''].join(' ');
-      return `<button type="button" class="${cls}" data-act="goto-day" data-day="${d.key}" ${future ? 'disabled' : ''} aria-label="${esc(fmtDayLong(d.key))}${d.medal ? ', médaille ' + (d.medal === 'gold' ? 'd’or' : 'd’argent') : ''}">
-        <span class="n">${Number(d.key.slice(8))}</span><span class="m">${d.medal ? E.MEDAL_EMOJI[d.medal] : ''}</span></button>`;
+      return `<button type="button" class="${cls}" data-act="goto-day" data-day="${d.key}" ${future ? 'disabled' : ''} aria-label="${esc(fmtDayLong(d.key))}${d.medal ? ', médaille ' + MEDAL_NAME[d.medal] : ''}">
+        <span class="n">${Number(d.key.slice(8))}</span><span class="m">${medalEmo(d.medal)}</span></button>`;
     }).join('');
     const started = mon <= t;
     rows += `<div class="cal-row">${cells}
@@ -610,7 +777,7 @@ function renderMonth() {
       </div>
       <div class="cal-head">${DAY_LETTERS.map((l) => `<span>${l}</span>`).join('')}<span>🏆</span></div>
       ${rows}
-      <div class="cal-foot small muted">${monthPts} pts ce mois · 🥇 ${gold} · 🥈 ${silver}${(S.data.tierHistory || []).some((h) => hasTierChange(h.from) && h.from.slice(0, 7) <= ym && E.addDays(h.from, 6).slice(0, 7) >= ym) ? ' · ⚙️ seuils modifiés (touche la semaine)' : ''}</div>
+      <div class="cal-foot small muted">${monthPts} pts ce mois${rainbow ? ` · ${medalEmo('rainbow')} ${rainbow}` : ''} · 🥇 ${gold} · 🥈 ${silver}${(S.data.tierHistory || []).some((h) => hasTierChange(h.from) && h.from.slice(0, 7) <= ym && E.addDays(h.from, 6).slice(0, 7) >= ym) ? ' · ⚙️ seuils modifiés (touche la semaine)' : ''}</div>
       ${modeLegend()}
     </section>`;
 }
@@ -623,7 +790,7 @@ function weekDaysDetail(monday) {
     .map((d) => {
       const items = dayItems(d.key);
       return `<div class="day-detail">
-        <div class="row"><span class="d">${esc(fmtDayLong(d.key))}</span><span class="muted">${d.points} pts</span><span style="font-size:1.4rem">${d.medal ? E.MEDAL_EMOJI[d.medal] : ''}</span>
+        <div class="row"><span class="d">${esc(fmtDayLong(d.key))}</span><span class="muted">${d.points} pts</span><span style="font-size:1.4rem">${medalEmo(d.medal)}</span>
         <button type="button" class="btn ghost small" data-act="goto-day" data-day="${d.key}">Modifier</button></div>
         ${items.length ? `<ul>${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : '<div class="small muted">Repos 💤</div>'}
       </div>`;
@@ -686,7 +853,7 @@ function renderWeekList() {
   return E.allWeeks(S.data, t).map((m) => {
     const s = E.weekSummary(S.data, m);
     const mode = MODE[s.mode];
-    const medals = s.days.map((d) => (d.medal ? E.MEDAL_EMOJI[d.medal] : '·')).join('');
+    const medals = s.days.map((d) => (d.medal ? medalEmo(d.medal) : '·')).join('');
     return `<button type="button" class="week-row mode-${s.mode} ${s.tier === 'empty' ? 'empty-week' : ''}" data-act="hist-week" data-week="${m}">
       <span class="mode-badge" aria-label="${mode.label}">${mode.emoji}</span>
       <span class="info">
@@ -708,7 +875,7 @@ function renderJournal() {
     const items = dayItems(k);
     const r = getDay(k).routine;
     return `<button type="button" class="journal-day mode-${E.weekMode(S.data, E.mondayOf(k))}" data-act="hist-day" data-day="${k}">
-      <span class="jd-head"><span class="jd-date">${esc(fmtDayLong(k))}</span><span class="jd-pts">${E.dayPoints(S.data, k)} pts</span><span class="jd-medal">${medal ? E.MEDAL_EMOJI[medal] : ''}</span></span>
+      <span class="jd-head"><span class="jd-date">${esc(fmtDayLong(k))}</span><span class="jd-pts">${E.dayPoints(S.data, k)} pts</span><span class="jd-medal">${medalEmo(medal)}</span></span>
       <span class="jd-items">${items.map((i) => `<span>${esc(i)}</span>`).join('')}${r.note ? `<span>📝 ${esc(r.note)}</span>` : ''}</span>
     </button>`;
   }).join('');
@@ -757,6 +924,7 @@ function renderStats() {
         <div><div class="n">${nbRuns}</div><div class="lbl">courses</div></div>
       </div>
     </section>
+    ${countersHtml(S.statsRange ? weeks[0] : null)}
     <section class="card">
       <h3>Points par semaine</h3>
       ${barChart(pts, { ariaLabel: 'Points par semaine' })}
@@ -772,6 +940,59 @@ function renderStats() {
         ? lineChart(pace, { ariaLabel: 'Allure moyenne par semaine', fmtY: fmtPaceAxis, color: '#F2B90F' }) + '<div class="small muted">Plus c’est bas, plus ça file ! Renseigne distance et durée pour voir l’allure.</div>'
         : emptyState('videSemaine', { pose: 'course' }).replace(/<p>.*<\/p>/, '<p>Ajoute distance et durée à tes courses pour voir ton allure.</p>')}
     </section>`;
+}
+
+/** Compteurs de la période : routines et éléments (avec leurs vidéos), séances par activité, détail par exercice. */
+function countersHtml(from) {
+  const c = E.periodCounts(S.data, from, today());
+  const period = from ? `depuis le ${fmtShortDate(from)}` : 'depuis le début';
+  const pl = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+  const rows = [];
+  if (c.routines || routineOn()) {
+    rows.push(`<div class="count-row"><span class="emo" aria-hidden="true">🧘</span><span class="cr-info"><span class="cr-name">${esc(routineName())}</span>
+      <span class="cr-sub" style="display:block">${pl(Object.values(c.routineElements).reduce((a, b) => a + b, 0), 'élément', 'éléments')} au total</span></span><span class="cr-n">${c.routines}</span></div>`);
+    const els = [...S.data.settings.routineElements, ...Object.keys(c.routineElements).filter((id) => !S.data.settings.routineElements.some((e) => e.id === id)).map(routineEl)];
+    for (const e of els) {
+      const n = c.routineElements[e.id] || 0;
+      const links = E.liveLinks(e);
+      if (!n && !links.length) continue;
+      const cur = E.currentLink(e);
+      const st = links.length ? E.linkStats(S.data, e.id) : null;
+      rows.push(`<div class="count-row sub"><span class="emo" aria-hidden="true">${pict(e.emoji)}</span><span class="cr-info"><span class="cr-name">${esc(e.label)}</span>
+        ${cur ? `<span class="cr-sub" style="display:block">▶ ${esc(cur.title || 'Vidéo')} · 🔁 ${st.current} d’affilée</span>` : ''}
+        ${links.length && !e.orphan ? `<button type="button" class="cr-link small" data-act="video-open-el" data-id="${esc(e.id)}">🎬 ${pl(links.length, 'vidéo', 'vidéos')} ›</button>` : ''}</span><span class="cr-n">${n}</span></div>`);
+    }
+  }
+  const acts = [...S.data.settings.activities.filter((a) => !a.deleted || c.activities[a.id]), ...Object.keys(c.activities).filter((id) => !E.findActivity(S.data.settings, id)).map(act)];
+  for (const a of acts) {
+    const x = c.activities[a.id];
+    if (!x) continue;
+    const extra = [x.km ? `${fmtNum(Math.round(x.km * 10) / 10)} km` : '', x.min ? E.formatDuration(x.min) : ''].filter(Boolean).join(' · ');
+    rows.push(`<div class="count-row"><span class="emo" aria-hidden="true">${pict(a.emoji)}</span><span class="cr-info"><span class="cr-name">${esc(a.label)}</span>
+      <span class="cr-sub" style="display:block">${pl(x.count, 'séance', 'séances')}${extra ? ' · ' + extra : ''}</span></span><span class="cr-n">${x.count}</span></div>`);
+  }
+  // détail par case cochée (ex. exercices de muscu) pour les catégories avec séries / reps / poids
+  const tables = [];
+  for (const a of acts) {
+    if (!c.activities[a.id]) continue;
+    for (const f of E.activityFields(a).filter((x) => x.type === 'choices')) {
+      const cs = E.choiceStats(S.data, a.id, f.id, from, today());
+      const opts = Object.entries(cs).sort((p, q) => q[1].sessions - p[1].sessions);
+      if (!opts.length) continue;
+      const m = choiceMetrics(f);
+      const showSets = m.includes('sets') || opts.some(([, o]) => o.sets);
+      const showReps = m.includes('reps') || opts.some(([, o]) => o.reps);
+      const showW = m.includes('weight') || opts.some(([, o]) => o.maxWeight != null);
+      tables.push(`<section class="card"><h3>${pict(a.emoji)} ${esc(a.label)} · ${esc(f.label)}</h3><div class="ex-wrap"><table class="ex-table">
+        <thead><tr><th></th><th class="n">Fois</th>${showSets ? '<th class="n">Séries</th>' : ''}${showReps ? '<th class="n">Reps</th>' : ''}${showW ? '<th class="n">Max</th><th class="n">Dernier</th>' : ''}</tr></thead>
+        <tbody>${opts.map(([o, x]) => `<tr><td>${esc(o)}</td><td class="n">${x.sessions}</td>${showSets ? `<td class="n">${x.sets || '–'}</td>` : ''}${showReps ? `<td class="n">${x.reps || '–'}</td>` : ''}${showW ? `<td class="n">${x.maxWeight != null ? fmtNum(x.maxWeight) + ' kg' : '–'}</td><td class="n">${x.lastWeight != null ? fmtNum(x.lastWeight) + ' kg' : '–'}</td>` : ''}</tr>`).join('')}</tbody>
+      </table></div><p class="small muted" style="margin-bottom:0">Reps : total des répétitions (séries × reps), ${esc(period)}</p></section>`);
+    }
+  }
+  if (!rows.length) return '';
+  return `<section class="card"><h3>Compteurs <span class="small muted" style="font-family:system-ui;font-size:.8rem">${esc(period)}</span></h3>
+    <div class="count-list">${rows.join('')}</div>
+    <p class="small muted" style="margin-bottom:0">🔁 Compteur des vidéos : nombre de fois d’affilée avec la vidéo en cours (il repart de 0 quand tu changes de vidéo).</p></section>${tables.join('')}`;
 }
 
 function renderSettings() {
@@ -1013,9 +1234,23 @@ function sessionFieldsHtml(a, s) {
   for (const f of E.activityFields(a)) {
     if (f.type === 'choices') {
       const sel = new Set((s.choices && s.choices[f.id]) || []);
-      out.push(`<div class="field"><span class="field-lbl">${esc(f.label)}</span><div class="choice-chips">
-        ${(f.options || []).map((o) => `<label class="choice-chip"><input type="checkbox" name="ch:${esc(f.id)}" value="${esc(o)}" ${sel.has(o) ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}
-      </div></div>`);
+      const det = (s.choiceDetails && s.choiceDetails[f.id]) || {};
+      // choix déjà cochés qui ne sont plus dans la liste de l'activité : on les garde
+      const opts = [...(f.options || []), ...[...sel].filter((o) => !(f.options || []).includes(o))];
+      if (choiceMetrics(f).length) {
+        out.push(`<div class="field" data-choice-field="${esc(f.id)}"><span class="field-lbl">${esc(f.label)}</span>
+          <p class="small muted field-help">Coche ce que tu as fait, puis note les infos à côté.</p>
+          <div class="choice-rows">${opts.map((o) => choiceRowHtml(f, o, sel.has(o), det[o] || {})).join('')}</div>
+          <div class="choice-add"><input type="text" placeholder="Ajouter un choix…" aria-label="Ajouter un choix à ${esc(f.label)}" data-choice-new>
+            <button type="button" class="btn ghost small" data-act="choice-add" data-field="${esc(f.id)}">＋</button></div>
+        </div>`);
+      } else {
+        out.push(`<div class="field" data-choice-field="${esc(f.id)}"><span class="field-lbl">${esc(f.label)}</span><div class="choice-chips">
+          ${opts.map((o) => `<label class="choice-chip"><input type="checkbox" name="ch:${esc(f.id)}" value="${esc(o)}" ${sel.has(o) ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}
+        </div>
+          <div class="choice-add"><input type="text" placeholder="Ajouter un choix…" aria-label="Ajouter un choix à ${esc(f.label)}" data-choice-new>
+            <button type="button" class="btn ghost small" data-act="choice-add" data-field="${esc(f.id)}">＋</button></div></div>`);
+      }
     } else if (f.type === 'distance') {
       nums.push(`<label class="field"><span>Distance (km)</span><input name="distance" type="text" inputmode="decimal" placeholder="ex. 7,2" value="${s.distanceKm != null ? fmtNum(s.distanceKm) : ''}"></label>`);
     } else if (f.type === 'duration') {
@@ -1039,6 +1274,23 @@ function sessionFieldsHtml(a, s) {
     out.push(`<div class="field"><span class="small muted">Allure :</span> <span class="computed" data-pace-out>${E.formatPace(E.paceOf(s.distanceKm, s.durationMin)) || '—'}</span></div>`);
   }
   return out.join('');
+}
+
+/** Infos notées à côté de chaque case cochée (séries, reps, poids…). */
+const choiceMetrics = (f) => (Array.isArray(f.details) ? f.details.filter((m) => E.DETAIL_METRICS[m]) : []);
+
+/** Une ligne « case à cocher + infos » dans la fiche de séance. */
+function choiceRowHtml(f, opt, checked, d) {
+  const inputs = choiceMetrics(f).map((m) => {
+    const M = E.DETAIL_METRICS[m];
+    const v = d[M.key];
+    const val = v == null ? '' : m === 'duration' ? durationInput(v) : m === 'text' ? v : fmtNum(v);
+    const type = m === 'text' ? 'text' : 'text';
+    const mode = m === 'sets' || m === 'reps' ? 'numeric' : m === 'text' || m === 'duration' ? 'text' : 'decimal';
+    return `<label class="${m === 'text' ? 'wide' : ''}"><span>${esc(M.label)}</span><input type="${type}" inputmode="${mode}" data-m="${m}" value="${esc(val)}" placeholder="${m === 'duration' ? 'ex. 10' : m === 'text' ? '' : '–'}"></label>`;
+  }).join('');
+  return `<div class="choice-row"><label class="choice-chip"><input type="checkbox" name="ch:${esc(f.id)}" value="${esc(opt)}" ${checked ? 'checked' : ''}><span>${esc(opt)}</span></label>
+    <div class="choice-det">${inputs}</div></div>`;
 }
 
 function sessionSheet({ activity, session = null, draft = null }) {
@@ -1104,7 +1356,7 @@ function countUses(activityId) {
 }
 
 const CF_TYPES = {
-  choices: { emoji: '☑️', label: 'Cases à cocher', ph: 'ex. Zones travaillées', extra: 'Choix, séparés par des virgules (ex. Bras, Pecs, Dos)' },
+  choices: { emoji: '☑️', label: 'Cases à cocher (+ infos à côté)', ph: 'ex. Exercices ou Zones travaillées', extra: 'Choix, séparés par des virgules (ex. Bras, Pecs, Dos)' },
   text: { emoji: '✍️', label: 'Texte libre', ph: 'ex. Exercices', extra: '' },
   number: { emoji: '🔢', label: 'Nombre', ph: 'ex. Dénivelé', extra: 'Unité (ex. m)' },
 };
@@ -1119,6 +1371,9 @@ function customFieldRow(f) {
       <button type="button" class="icon-btn cf-del" data-act="cf-del" aria-label="Retirer cette catégorie">✕</button></div>
     <input type="text" name="cf-label" placeholder="${esc(t.ph)}" value="${esc(f.label || '')}" aria-label="Nom de la catégorie">
     ${t.extra ? `<input type="text" name="cf-extra" placeholder="${esc(t.extra)}" value="${esc(extraVal)}" aria-label="${esc(t.extra)}">` : '<input type="hidden" name="cf-extra" value="">'}
+    ${f.type === 'choices' ? `<div class="cf-details"><span class="small muted">À noter à côté de chaque case cochée (facultatif) :</span>
+      ${Object.entries(E.DETAIL_METRICS).map(([k, M]) => `<label class="choice-chip"><input type="checkbox" name="cf-det" value="${k}" ${(f.details || []).includes(k) ? 'checked' : ''}><span>${esc(M.label)}</span></label>`).join('')}
+    </div>` : ''}
   </div>`;
 }
 
@@ -1155,10 +1410,12 @@ function activitySheetHtml(a, { then = null, isNew = false } = {}) {
       </label>
       <label class="field" id="custom-points" ${v === 'custom' ? '' : 'hidden'}><span>Points par séance</span><input name="points" type="number" inputmode="numeric" min="0" step="1" value="${a && typeof a.points === 'number' ? a.points : 4}"></label>`}
       <div class="field"><span class="field-lbl">Ce que tu veux noter à chaque séance</span>
+        <p class="small muted field-help">📝 La note libre est toujours là. Ajoute si tu veux des données simples, ou des cases à cocher avec des infos à côté (ex. muscu : chaque exercice avec ses séries, reps et poids).</p>
+        <span class="small muted">📊 Données de la séance :</span>
         <div class="choice-chips">
           ${Object.entries(E.SIMPLE_FIELDS).map(([k, f]) => `<label class="choice-chip"><input type="checkbox" name="sf" value="${k}" ${a && E.hasField(a, k) ? 'checked' : ''}><span>${f.emoji} ${f.label}</span></label>`).join('')}
         </div>
-        <p class="small muted" style="margin:.4rem 0 0">La note libre est toujours proposée. Rien de tout ça ne change les points.</p>
+        <p class="small muted" style="margin:.4rem 0 0">Rien de tout ça ne change les points.</p>
       </div>
       <div class="field"><span class="field-lbl">Tes catégories</span>
         <div id="cf-list">${(a ? E.activityFields(a) : []).filter((f) => CF_TYPES[f.type]).map(customFieldRow).join('')}</div>
@@ -1191,7 +1448,8 @@ function routineElSheet(el = null) {
       <label class="field"><span>Groupe</span>
         <select name="group">${E.ROUTINE_GROUPS.map((g) => `<option value="${g.id}" ${(el ? el.group : 'renfo') === g.id ? 'selected' : ''}>${g.label}</option>`).join('')}</select>
       </label>
-      ${el ? `<label class="toggle"><span>🙈 Masquer de la routine</span><input type="checkbox" name="hidden" ${el.hidden ? 'checked' : ''}></label>` : ''}
+      ${el ? `<button type="button" class="btn ghost block" data-act="video-open-el" data-id="${esc(el.id)}" style="margin-bottom:.6rem">🎬 Vidéos${E.liveLinks(el).length ? ` (${E.liveLinks(el).length})` : ''}${E.currentLink(el) ? ` · 🔁 ${E.linkStats(S.data, el.id).current}` : ''}</button>
+      <label class="toggle"><span>🙈 Masquer de la routine</span><input type="checkbox" name="hidden" ${el.hidden ? 'checked' : ''}></label>` : ''}
       <button type="submit" class="btn primary block" style="margin-top:.6rem">💾 Enregistrer</button>
       ${el ? `<button type="button" class="btn danger block" style="margin-top:.6rem" data-act="delete-routine-el" data-id="${esc(el.id)}">🗑️ Supprimer l’élément</button>
       ${used ? `<p class="small muted">Coché ${used} jour${used > 1 ? 's' : ''} : si tu le supprimes, ces jours gardent leurs points.</p>` : ''}` : ''}
@@ -1253,7 +1511,7 @@ function recapSheet(monday) {
       <p class="muted">${MODE[s.mode].emoji} ${MODE[s.mode].label} · ${esc(fmtWeekRange(monday))}</p>
       <div class="score">${s.points} / ${s.ideal} · ${s.percent} %</div>
       <div style="margin:.6rem 0">${trophyHtml(s.tier)}</div>
-      <p><b>${tierTxt}</b><br>🥇 ${s.medals.gold} · 🥈 ${s.medals.silver}</p>
+      <p><b>${tierTxt}</b><br>${s.medals.rainbow ? `${medalEmo('rainbow')} ${s.medals.rainbow} · ` : ''}🥇 ${s.medals.gold} · 🥈 ${s.medals.silver}</p>
       <p class="muted">${esc(pick(good ? 'bilanBon' : 'bilanDoux'))}</p>
       <button type="button" class="btn primary block" data-act="close-sheet">C’est parti pour la nouvelle semaine !</button>
     </div>`);
@@ -1280,10 +1538,27 @@ function readSessionForm(f) {
     const v = el.value.trim();
     if (v) texts[el.name.slice(4)] = v;
   }
+  const choiceDetails = {};
   for (const el of f.querySelectorAll('input[name^="ch:"]')) {
     const id = el.name.slice(3);
     choices[id] = choices[id] || [];
-    if (el.checked) choices[id].push(el.value);
+    if (!el.checked) continue;
+    choices[id].push(el.value);
+    const row = el.closest('.choice-row');
+    if (!row) continue;
+    const det = {};
+    for (const inp of row.querySelectorAll('[data-m]')) {
+      const m = inp.dataset.m;
+      const M = E.DETAIL_METRICS[m];
+      if (!M) continue;
+      let v = null;
+      if (m === 'text') v = inp.value.trim() || null;
+      else if (m === 'duration') v = E.parseDuration(inp.value);
+      else if (m === 'sets' || m === 'reps') { const n = E.parseNumber(inp.value); v = n == null ? null : Math.round(n); }
+      else v = E.parseNumber(inp.value);
+      if (v != null) det[M.key] = v;
+    }
+    if (Object.keys(det).length) (choiceDetails[id] = choiceDetails[id] || {})[el.value] = det;
   }
   for (const el of f.querySelectorAll('input[name^="num:"]')) {
     const n = E.parseNumber(el.value);
@@ -1299,10 +1574,21 @@ function readSessionForm(f) {
     sets: fd.has('sets') ? int('sets') : null,
     reps: fd.has('reps') ? int('reps') : null,
     choices,
+    choiceDetails,
     numbers,
     texts,
     note: String(fd.get('note') || '').trim(),
   };
+}
+
+/** Les choix ajoutés pendant la saisie (« Autre exercice… ») rejoignent la liste de l'activité. */
+function addNewChoices(v) {
+  const a = E.findActivity(S.data.settings, v.activity);
+  if (!a) return;
+  for (const f of a.fields || []) {
+    if (f.type !== 'choices') continue;
+    for (const o of (v.choices || {})[f.id] || []) if (!(f.options || []).includes(o)) (f.options = f.options || []).push(o);
+  }
 }
 
 /** Données d'une séance à enregistrer (sans les champs vides). */
@@ -1312,6 +1598,7 @@ function sessionPayload(v) {
   if (v.sets != null) out.sets = v.sets;
   if (v.reps != null) out.reps = v.reps;
   if (Object.keys(v.choices || {}).length) out.choices = v.choices;
+  if (Object.keys(v.choiceDetails || {}).length) out.choiceDetails = v.choiceDetails;
   if (Object.keys(v.numbers || {}).length) out.numbers = v.numbers;
   if (Object.keys(v.texts || {}).length) out.texts = v.texts;
   return out;
@@ -1327,11 +1614,55 @@ const actions = {
       const set = new Set(day.routine.elements);
       if (set.has(id)) set.delete(id); else set.add(id);
       day.routine.elements = [...set];
+      recordLink(day, id, set.has(id));
       if (!set.size) delete day.routine.validated;
     }, { activity: '__routine' });
     if (b.getAttribute('aria-pressed') === 'false') vibrate(20, vib());
   },
   'routine-details': () => routineDetailsSheet(),
+  'videos-all': () => videosAllSheet(),
+  'video-open-el': (b) => videoSheet(b.dataset.id, { from: b.dataset.from || null }),
+  'video-use': (b) => {
+    const { el, link } = b.dataset;
+    commit((d) => setCurrentLink(d, el, link), { day: null }).then(() => { refreshVideoSheet(); toast(`▶ ${esc(pick('nouvelleVideo'))}`); });
+  },
+  'video-none': (b) => {
+    const el = b.dataset.el;
+    commit((d) => setCurrentLink(d, el, null), { day: null }).then(refreshVideoSheet);
+  },
+  'video-rename': (b) => {
+    const { el, link } = b.dataset;
+    const l = E.liveLinks(S.data.settings.routineElements.find((e) => e.id === el)).find((x) => x.id === link);
+    if (!l) return;
+    const v = window.prompt('Nom de la vidéo', l.title || '');
+    if (v == null || !v.trim()) return;
+    commit((d) => {
+      const x = (d.settings.routineElements.find((e) => e.id === el)?.links || []).find((y) => y.id === link);
+      if (x) x.title = v.trim().slice(0, 60);
+    }, { day: null }).then(refreshVideoSheet);
+  },
+  'video-delete': (b) => {
+    const { el, link } = b.dataset;
+    let wasCurrent = false;
+    commit((d) => {
+      const e = d.settings.routineElements.find((x) => x.id === el);
+      const l = (e?.links || []).find((y) => y.id === link);
+      if (!l) return;
+      l.deleted = true;
+      if (e.linkId === link) { e.linkId = null; wasCurrent = true; }
+    }, { day: null }).then(() => {
+      refreshVideoSheet();
+      toast('Vidéo supprimée', {
+        label: 'Annuler',
+        run: () => commit((d) => {
+          const e = d.settings.routineElements.find((x) => x.id === el);
+          const l = (e?.links || []).find((y) => y.id === link);
+          if (l) delete l.deleted;
+          if (wasCurrent) e.linkId = link;
+        }, { day: null }).then(refreshVideoSheet),
+      });
+    });
+  },
   'routine-check-other': () => {
     closeSheet();
     const key = S.day;
@@ -1350,18 +1681,23 @@ const actions = {
       if (el) el.hidden = false;
       const day = getDay(key, true);
       if (!day.routine.elements.includes(id)) day.routine.elements.push(id);
+      recordLink(day, id, true);
     }, { day: key, activity: '__routine' });
     vibrate(20, vib());
   },
   'routine-validate': () => {
     const key = S.day;
-    commit(() => { getDay(key, true).routine.validated = true; }, { day: key }).then(() => {
+    commit(() => { getDay(key, true).routine.validated = true; }, { day: key }).then((r) => {
       vibrate(VIBES.session, vib());
+      if (r && r.trophy) return; // la grande célébration du trophée a déjà eu lieu
       const medal = E.dayMedal(S.data, key);
+      const milestone = videoMilestone(key);
+      if (milestone) { tapirScene({ kind: 'video', message: milestone, duration: 6000 }); return; }
+      if (medal === 'rainbow') { rainbowMedalScene(pick('medailleMulticolore'), { vibrations: vib() }); return; }
       tapirScene({
         kind: 'routine',
         extra: medal ? E.MEDAL_EMOJI[medal] : '',
-        message: medal ? `${pick(medal === 'gold' ? 'medailleOr' : 'medailleArgent')} 😉` : pick('routineCochee'),
+        message: medal && Math.random() < 0.6 ? `${pick(medal === 'gold' ? 'medailleOr' : 'medailleArgent')} 😉` : pick('routineCochee'),
       });
     });
   },
@@ -1513,6 +1849,25 @@ const actions = {
     rows[rows.length - 1].querySelector('input[name="cf-label"]').focus();
   },
   'cf-del': (b) => b.closest('.cf-row').remove(),
+  'choice-add': (b) => {
+    const box = b.closest('[data-choice-field]');
+    const input = box && box.querySelector('[data-choice-new]');
+    const name = input ? input.value.trim() : '';
+    if (!name) { input && input.focus(); return; }
+    const form = b.closest('form');
+    const a = act(form.querySelector('[name="activity"]').value);
+    const f = E.activityFields(a).find((x) => x.id === b.dataset.field);
+    if (!f) return;
+    const existing = [...box.querySelectorAll(`input[name="ch:${CSS.escape(f.id)}"]`)].find((x) => x.value.toLowerCase() === name.toLowerCase());
+    if (existing) { existing.checked = true; input.value = ''; return; }
+    const html = choiceMetrics(f).length
+      ? choiceRowHtml(f, name, true, {})
+      : `<label class="choice-chip"><input type="checkbox" name="ch:${esc(f.id)}" value="${esc(name)}" checked><span>${esc(name)}</span></label>`;
+    (box.querySelector('.choice-rows') || box.querySelector('.choice-chips')).insertAdjacentHTML('beforeend', html);
+    input.value = '';
+    const det = box.querySelector('.choice-rows .choice-row:last-child [data-m]');
+    if (det) det.focus();
+  },
   'edit-activity': (b) => activitySheet(act(b.dataset.id)),
   'delete-activity': async (b) => {
     const id = b.dataset.id;
@@ -1599,6 +1954,27 @@ const changes = {
 };
 
 const forms = {
+  'video-add': (f) => {
+    const fd = new FormData(f);
+    const elId = fd.get('el');
+    const url = E.normalizeUrl(fd.get('url'));
+    if (!url) { $('#video-error').textContent = 'Ce lien ne ressemble pas à une adresse web.'; return; }
+    const el = S.data.settings.routineElements.find((e) => e.id === elId);
+    const title = String(fd.get('title') || '').trim().slice(0, 60) || `Vidéo ${E.liveLinks(el).length + 1}`;
+    const had = !!E.currentLink(el);
+    commit((d) => {
+      const e = d.settings.routineElements.find((x) => x.id === elId);
+      if (!e) return;
+      e.links = e.links || [];
+      // même adresse déjà dans l'historique : on la reprend plutôt que de la dupliquer
+      let l = e.links.find((x) => x.url === url);
+      if (l) { delete l.deleted; if (fd.get('title')) l.title = title; } else { l = { id: E.uid(), url, title, at: new Date().toISOString() }; e.links.push(l); }
+      setCurrentLink(d, elId, l.id);
+    }, { day: null }).then(() => {
+      refreshVideoSheet();
+      toast(had ? `🎬 ${esc(pick('nouvelleVideo'))}` : '🎬 Vidéo ajoutée : touche ▶ dans ta routine pour l’ouvrir');
+    });
+  },
   session: (f) => {
     const v = readSessionForm(f);
     const fd = new FormData(f);
@@ -1612,6 +1988,7 @@ const forms = {
         const i = src ? src.sessions.findIndex((x) => x.id === v.id) : -1;
         if (i < 0) return;
         const old = src.sessions[i];
+        addNewChoices(v);
         const sess = { id: old.id, createdAt: old.createdAt, ...sessionPayload(v) };
         src.sessions[i] = sess;
         if (toDay !== fromDay) {
@@ -1628,6 +2005,7 @@ const forms = {
     const last = lastActiveDayBefore(key);
     const comeback = last && daysBetween(last, key) >= 7;
     commit(() => {
+      addNewChoices(v);
       getDay(key, true).sessions.push({ id: E.uid(), ...sessionPayload(v), createdAt: new Date().toISOString() });
     }, { day: key, feedback: comeback ? null : 'session', activity: v.activity }).then(() => {
       if (comeback) { vibrate(VIBES.session, vib()); tapirScene({ kind: 'hello', message: pick('retourApresPause') }); }
@@ -1760,7 +2138,10 @@ function readActivityFields(f, a) {
     }
     used.add(id);
     const out = { type, id, label };
-    if (type === 'choices') out.options = extra.split(',').map((x) => x.trim()).filter(Boolean);
+    if (type === 'choices') {
+      out.options = extra.split(',').map((x) => x.trim()).filter(Boolean);
+      out.details = [...row.querySelectorAll('[name="cf-det"]:checked')].map((x) => x.value);
+    }
     if (type === 'number') out.unit = extra;
     return out;
   }).filter((x) => x && (x.type !== 'choices' || x.options.length));
@@ -1920,6 +2301,13 @@ document.addEventListener('change', (e) => {
   if (el.id === 'import-file' && el.files && el.files[0]) { importJson(el.files[0]); el.value = ''; return; }
   const fn = el.dataset.tierTotal ? changes['tier-total'] : changes[el.dataset.change];
   if (fn) fn(el);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-choice-new]')) {
+    e.preventDefault();
+    e.target.closest('[data-choice-field]').querySelector('[data-act="choice-add"]').click();
+  }
 });
 
 document.addEventListener('submit', (e) => {
