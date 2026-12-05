@@ -17,6 +17,7 @@ const S = {
   statsRange: 26,
   histView: 'mois', // 'mois' | 'semaine' | 'jour'
   calMonth: E.todayKey().slice(0, 7),
+  calSel: null, // jour sélectionné dans le calendrier du mois (récap en bas)
   journalLimit: 40,
   histWeek: null, // semaine affichée seule dans la vue Semaine (null = liste)
   histDay: null, // jour affiché seul dans la vue Jour (null = journal)
@@ -524,13 +525,13 @@ function progressBar(sum) {
   const scale = Math.max(sum.ideal * 1.25, sum.points * 1.05);
   const pos = (v) => ((v / scale) * 100).toFixed(2);
   const fillW = Math.min(100, (sum.points / scale) * 100);
-  const over = sum.points > sum.ideal;
+  const over = sum.points >= t.rainbow; // fond arc-en-ciel seulement avec le trophée multicolore
   const idealAt = over ? ((sum.ideal / sum.points) * 100).toFixed(2) + '%' : '100%';
   return `
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${sum.ideal}" aria-valuenow="${sum.points}" aria-label="Progression de la semaine">
       <span class="mark ${sum.points >= t.silver ? 'reached' : ''}" style="left:${pos(t.silver)}%" aria-hidden="true">🥈</span>
       <span class="mark ${sum.points >= t.gold ? 'reached' : ''}" style="left:${pos(t.gold)}%" aria-hidden="true">🏆</span>
-      <span class="mark ${over ? 'reached' : ''}" style="left:${((Number(pos(t.gold)) + 100) / 2).toFixed(2)}%" aria-hidden="true">🌈</span>
+      <span class="mark ${over ? 'reached' : ''}" style="left:${pos(t.rainbow)}%" aria-hidden="true">🌈</span>
       <div class="track"><div class="fill ${over ? 'over' : ''}" style="width:${fillW}%; --ideal-at:${idealAt}"></div></div>
     </div>
     <div class="progress-legend small muted">🥈 argent ${t.silver} pts · 🏆 or ${t.gold} · 🌈 dès ${t.rainbow}</div>`;
@@ -595,7 +596,7 @@ function tiersSheetHtml() {
     <div class="sheet-title"><h2>${MODE[mode].emoji} Seuils ${MODE[mode].label}</h2><button type="button" class="icon-btn close" data-act="close-sheet" aria-label="Fermer">✕</button></div>
     ${block('silver')}
     ${block('gold')}
-    <p class="small">🌈 Multicolore dès ${t.gold + 1} pts (au-delà de l’or).</p>
+    <p class="small">🌈 Multicolore dès ${t.gold + E.RAINBOW_BONUS} pts (or + ${E.RAINBOW_BONUS}).</p>
     <p class="small muted">S’applique à partir de cette semaine (${esc(fmtWeekRange(monday))}). Les semaines d’avant gardent leurs seuils et leurs trophées.</p>
     <p class="small" id="tier-error" style="color:var(--danger)"></p>
     <button type="button" class="btn primary block" data-act="tiers-validate">✅ Valider</button>
@@ -741,6 +742,7 @@ function renderMonth() {
   const first = `${ym}-01`;
   const last = E.dateKey(new Date(y, m, 0, 12));
   const isCurrentMonth = ym === t.slice(0, 7);
+  if (S.calSel && (S.calSel < E.mondayOf(first) || S.calSel > E.addDays(E.mondayOf(last), 6))) S.calSel = null; // jour hors de la grille affichée
   let rows = '';
   let monthPts = 0;
   let rainbow = 0;
@@ -757,8 +759,8 @@ function renderMonth() {
         if (d.medal === 'gold') gold++;
         if (d.medal === 'silver') silver++;
       }
-      const cls = ['cal-day', inMonth ? '' : 'out', d.key === t ? 'today' : '', future ? 'future' : '', d.medal ? 'has' : ''].join(' ');
-      return `<button type="button" class="${cls}" data-act="goto-day" data-day="${d.key}" ${future ? 'disabled' : ''} aria-label="${esc(fmtDayLong(d.key))}${d.medal ? ', médaille ' + MEDAL_NAME[d.medal] : ''}">
+      const cls = ['cal-day', inMonth ? '' : 'out', d.key === t ? 'today' : '', future ? 'future' : '', d.medal ? 'has' : '', d.key === S.calSel ? 'sel' : ''].join(' ');
+      return `<button type="button" class="${cls}" data-act="cal-pick" data-day="${d.key}" ${future ? 'disabled' : ''} aria-pressed="${d.key === S.calSel}" aria-label="${esc(fmtDayLong(d.key))}${d.medal ? ', médaille ' + MEDAL_NAME[d.medal] : ''}">
         <span class="n">${Number(d.key.slice(8))}</span><span class="m">${medalEmo(d.medal)}</span></button>`;
     }).join('');
     const started = mon <= t;
@@ -778,8 +780,29 @@ function renderMonth() {
       <div class="cal-head">${DAY_LETTERS.map((l) => `<span>${l}</span>`).join('')}<span>🏆</span></div>
       ${rows}
       <div class="cal-foot small muted">${monthPts} pts ce mois${rainbow ? ` · ${medalEmo('rainbow')} ${rainbow}` : ''} · 🥇 ${gold} · 🥈 ${silver}${(S.data.tierHistory || []).some((h) => hasTierChange(h.from) && h.from.slice(0, 7) <= ym && E.addDays(h.from, 6).slice(0, 7) >= ym) ? ' · ⚙️ seuils modifiés (touche la semaine)' : ''}</div>
+      <div id="cal-recap" class="cal-recap" aria-live="polite">${calRecapHtml(S.calSel)}</div>
       ${modeLegend()}
     </section>`;
+}
+
+/** Petit récap d'un jour, affiché sous le calendrier du mois quand on touche un jour. */
+function calRecapHtml(key) {
+  if (!key) return '<p class="small muted cal-recap-hint">👆 Touche un jour pour voir ce que tu as fait.</p>';
+  const medal = E.dayMedal(S.data, key);
+  const n = E.dayActivityCount(S.data, key);
+  const pts = E.dayPoints(S.data, key);
+  const items = dayItems(key);
+  const day = getDay(key);
+  const why = medal
+    ? `Médaille ${MEDAL_NAME[medal]} · ${n} activité${n > 1 ? 's' : ''}`
+    : 'Repos 💤';
+  return `
+    <div class="cal-recap-head">
+      <span class="cal-recap-medal" aria-hidden="true">${medal ? medalEmo(medal) : '😴'}</span>
+      <div class="cal-recap-title"><b>${esc(fmtDayLong(key))}</b><span class="small muted">${why} · ${pts} pt${pts > 1 ? 's' : ''}</span></div>
+    </div>
+    ${items.length ? `<ul class="cal-recap-items">${items.map((i) => `<li>${esc(i)}</li>`).join('')}${day && day.routine.note ? `<li>📝 ${esc(day.routine.note)}</li>` : ''}</ul>` : '<p class="small muted" style="margin:.3rem 0">Rien de noté ce jour-là. Le tapir appelle ça une sieste stratégique.</p>'}
+    <button type="button" class="btn ghost small block" data-act="goto-day" data-day="${key}">Voir le détail / modifier ›</button>`;
 }
 
 /** Contenu détaillé d'une semaine (jours, séances), partagé par la vue Semaine et la fiche. */
@@ -1824,6 +1847,21 @@ const actions = {
   'hist-day-prev': () => { S.histDay = E.addDays(S.histDay, -1); render(); },
   'hist-day-next': () => { if (S.histDay < today()) { S.histDay = E.addDays(S.histDay, 1); render(); } },
   'hist-day-today': () => { S.histDay = today(); render(); },
+  'cal-pick': (b) => {
+    const key = b.dataset.day;
+    if (key > today()) return;
+    S.calSel = S.calSel === key ? null : key; // re-toucher le même jour le désélectionne
+    document.querySelectorAll('.cal-day.sel').forEach((el) => { el.classList.remove('sel'); el.setAttribute('aria-pressed', 'false'); });
+    if (S.calSel) { b.classList.add('sel'); b.setAttribute('aria-pressed', 'true'); }
+    const box = document.getElementById('cal-recap');
+    if (box) {
+      box.innerHTML = calRecapHtml(S.calSel);
+      if (S.calSel) {
+        const r = box.getBoundingClientRect();
+        if (r.bottom > window.innerHeight - 90) box.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      }
+    }
+  },
   'month-prev': () => { S.calMonth = shiftMonth(S.calMonth, -1); render(); },
   'month-next': () => { if (S.calMonth < today().slice(0, 7)) { S.calMonth = shiftMonth(S.calMonth, 1); render(); } },
   'month-today': () => { S.calMonth = today().slice(0, 7); render(); },

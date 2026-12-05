@@ -232,6 +232,20 @@ span.emoji-in { width: 48px; flex: none; display: grid; place-items: center; fon
 .cal-week .trophy.sm { font-size: 1.2rem; }
 .cal-week .trophy-empty.sm { width: 1.1rem; height: 1.1rem; border-width: 2px; }
 .cal-foot { margin-top: .6rem; text-align: center; }
+.cal-day.sel { border-color: var(--gold-text); background: #22503A; box-shadow: 0 0 0 2px rgba(242, 185, 15, .25); }
+.cal-day.sel .n { color: var(--text); }
+.cal-recap {
+  margin-top: .6rem; padding: .55rem .7rem; border-radius: 12px; background: #0A1912; border: 2px solid var(--line);
+  font-size: .82rem; line-height: 1.35; scroll-margin-bottom: 96px; /* au-dessus de la barre de navigation */
+}
+.cal-recap-hint { margin: 0; text-align: center; }
+.cal-recap-head { display: flex; align-items: center; gap: .55rem; }
+.cal-recap-medal { font-size: 1.6rem; line-height: 1; }
+.cal-recap-title { display: flex; flex-direction: column; min-width: 0; }
+.cal-recap-title b { font-size: .88rem; }
+.cal-recap-items { margin: .35rem 0 .45rem; padding-left: 1.1rem; }
+.cal-recap-items li { margin: .1rem 0; }
+.cal-recap .btn { margin-top: .2rem; }
 
 /* Journal (vue jour) */
 .focus-items { margin: 0; padding-left: 1.2rem; display: grid; gap: .35rem; }

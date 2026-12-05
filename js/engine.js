@@ -7,7 +7,7 @@ export const TIERS = ['silver', 'gold', 'rainbow'];
 
 export const MODES = ['maison', 'mixte', 'tournee']; // ordre d'affichage
 
-/** Seuils par défaut des trophées de la semaine (en points). Multicolore = au-delà de l'or. */
+/** Seuils par défaut des trophées de la semaine (en points). Multicolore = or + RAINBOW_BONUS. */
 export const DEFAULT_TIERS = {
   maison: { gold: 43, silver: 27 }, // or : 3 JJT + 2 courses + 5 routines pleines ; argent : 2 JJT + 1 course + 5 routines à 2 pts
   tournee: { gold: 20, silver: 13 }, // or : 5 routines à 2 pts + 2 courses ; argent : 4 routines à 2 pts + 1 course
@@ -348,13 +348,16 @@ export function weekMode(data, monday) {
   return earlier.length ? data.weeks[earlier[earlier.length - 1]].mode : 'maison';
 }
 
+/** Points en plus de l'or nécessaires pour le trophée multicolore (or + 1 à or + 3 = toujours l'or). */
+export const RAINBOW_BONUS = 4;
+
 /** Seuils { silver, gold, rainbow } d'un mode, d'après les réglages. */
 export function tiersFor(settings, mode) {
   const t = (settings.tiers && settings.tiers[mode]) || DEFAULT_TIERS[mode] || DEFAULT_TIERS.maison;
   const gold = Number(t.gold) > 0 ? Number(t.gold) : DEFAULT_TIERS[mode].gold;
   let silver = Number(t.silver) > 0 ? Number(t.silver) : DEFAULT_TIERS[mode].silver;
   if (silver > gold) silver = gold;
-  return { silver, gold, rainbow: gold + 1 };
+  return { silver, gold, rainbow: gold + RAINBOW_BONUS };
 }
 
 /**
@@ -390,10 +393,10 @@ export function weekPoints(data, monday) {
   return weekDays(monday).reduce((sum, k) => sum + dayPoints(data, k), 0);
 }
 
-/** 'empty' (0 pt) | 'none' (< argent) | 'silver' | 'gold' | 'rainbow' (> or). t = { silver, gold }. */
+/** 'empty' (0 pt) | 'none' (< argent) | 'silver' | 'gold' | 'rainbow' (≥ or + 4). t = { silver, gold, rainbow? }. */
 export function tierFor(points, t) {
   if (points <= 0) return 'empty';
-  if (points > t.gold) return 'rainbow';
+  if (points >= (t.rainbow ?? t.gold + RAINBOW_BONUS)) return 'rainbow';
   if (points >= t.gold) return 'gold';
   if (points >= t.silver) return 'silver';
   return 'none';

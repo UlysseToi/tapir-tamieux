@@ -75,34 +75,41 @@ test('lundi de la semaine et semaine à cheval sur deux mois', () => {
 
 const T = (m) => E.tiersFor(E.defaultSettings(), m);
 
-test('trophées Maison : argent 27, or 43, multicolore 44', () => {
+test('trophées Maison : argent 27, or 43, multicolore 47 (or + 4)', () => {
   const t = T('maison');
-  assert.deepEqual(t, { silver: 27, gold: 43, rainbow: 44 });
+  assert.deepEqual(t, { silver: 27, gold: 43, rainbow: 47 });
   assert.equal(E.tierFor(0, t), 'empty');
   assert.equal(E.tierFor(1, t), 'none');
   assert.equal(E.tierFor(26, t), 'none');
   assert.equal(E.tierFor(27, t), 'silver'); // exactement le seuil argent
   assert.equal(E.tierFor(42, t), 'silver');
   assert.equal(E.tierFor(43, t), 'gold'); // exactement 100 %
-  assert.equal(E.tierFor(44, t), 'rainbow'); // or + 1 point
+  assert.equal(E.tierFor(44, t), 'gold'); // or + 1 point : toujours l'or
+  assert.equal(E.tierFor(46, t), 'gold'); // or + 3
+  assert.equal(E.tierFor(47, t), 'rainbow'); // or + 4 : multicolore
+  assert.equal(E.tierFor(60, t), 'rainbow');
 });
 
-test('trophées Tournée : argent 13, or 20, multicolore 21', () => {
+test('trophées Tournée : argent 13, or 20, multicolore 24', () => {
   const t = T('tournee');
   assert.equal(E.tierFor(12, t), 'none');
   assert.equal(E.tierFor(13, t), 'silver');
   assert.equal(E.percentFor(13, 20), 65);
   assert.equal(E.tierFor(20, t), 'gold');
   assert.equal(E.percentFor(20, 20), 100);
-  assert.equal(E.tierFor(21, t), 'rainbow');
+  assert.equal(E.tierFor(21, t), 'gold');
+  assert.equal(E.tierFor(23, t), 'gold');
+  assert.equal(E.tierFor(24, t), 'rainbow');
 });
 
-test('trophées Mixte : argent 22, or 35, multicolore 36', () => {
+test('trophées Mixte : argent 22, or 35, multicolore 39', () => {
   const t = T('mixte');
   assert.equal(E.tierFor(21, t), 'none');
   assert.equal(E.tierFor(22, t), 'silver');
   assert.equal(E.tierFor(35, t), 'gold');
-  assert.equal(E.tierFor(36, t), 'rainbow');
+  assert.equal(E.tierFor(36, t), 'gold');
+  assert.equal(E.tierFor(38, t), 'gold');
+  assert.equal(E.tierFor(39, t), 'rainbow');
 });
 
 test('pourcentage : jamais 100 % sans l\'or', () => {
@@ -139,7 +146,8 @@ test('les semaines types tombent pile sur les seuils', () => {
   check('mixte', [3, 3, 3, 2, 2], ['jjt', 'jjt', 'course', 'course'], 35, 'gold');
   check('mixte', [3, 3, 3, 1, 1], ['jjt', 'course'], 22, 'silver');
   // une routine à 4 éléments donne un point bonus vers le multicolore
-  check('tournee', [4, 2, 2, 2, 2], ['course', 'course'], 22, 'rainbow');
+  check('tournee', [4, 2, 2, 2, 2], ['course', 'course'], 22, 'gold'); // or + 2 : encore l'or
+  check('tournee', [4, 4, 2, 2, 2], ['course', 'course'], 24, 'rainbow'); // or + 4
 });
 
 test('semaine idéale Maison = 43 points exactement', () => {
@@ -154,8 +162,11 @@ test('semaine idéale Maison = 43 points exactement', () => {
   assert.equal(s.points, 43);
   assert.equal(s.tier, 'gold');
   assert.equal(s.percent, 100);
-  // une 6e routine compte en bonus
+  // une 6e routine compte en bonus, mais or + 1 reste l'or
   d.days[w[5]] = { routine: routine('yoga') };
+  assert.equal(E.weekSummary(d, '2026-11-30').tier, 'gold');
+  d.days[w[5]] = { routine: routine('yoga', 'pompes', 'abdos', 'mobilite') };
+  assert.equal(E.weekSummary(d, '2026-11-30').points, 47);
   assert.equal(E.weekSummary(d, '2026-11-30').tier, 'rainbow');
 });
 
@@ -228,8 +239,8 @@ test('statistiques de course par semaine', () => {
 });
 
 test('total cumulé, historique et compte des trophées', () => {
-  const d = dataWith({ '2026-11-16': { sessions: Array.from({ length: 9 }, run) }, '2026-11-25': { sessions: [jjt()] } });
-  assert.equal(E.totalPoints(d), 51);
+  const d = dataWith({ '2026-11-16': { sessions: Array.from({ length: 10 }, run) }, '2026-11-25': { sessions: [jjt()] } });
+  assert.equal(E.totalPoints(d), 56);
   assert.deepEqual(E.allWeeks(d, '2026-11-29'), ['2026-11-23', '2026-11-16']);
   assert.deepEqual(E.trophyCounts(d, '2026-11-29'), { silver: 0, gold: 0, rainbow: 1 });
   assert.deepEqual(E.allWeeks(E.defaultData(), '2026-11-29'), ['2026-11-23']);
